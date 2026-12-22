@@ -1,7 +1,7 @@
 // Offline support and Android share target.
 // App files load from the network when online (so updates show up right away)
 // and fall back to the saved copy when offline.
-const CACHE = 'forkful-v5';
+const CACHE = 'forkful-v6';
 const SHARE_CACHE = 'forkful-share';
 const SHELL = [
   './', './index.html', './css/app.css', './js/app.js', './js/schedule.js', './js/parse.js', './js/store.js', './js/samples.js', './js/import.js', './js/kitchen.js', './js/discover.js',
