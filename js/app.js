@@ -1,4 +1,4 @@
-import { timeline, dueEvent, calendar } from './schedule.js';
+import { recipeTiming, timeline, dueEvent, calendar } from './schedule.js';
 import * as P from './parse.js';
 import * as S from './store.js';
 import { SAMPLE_RECIPES, DISCOVER_CATEGORIES } from './samples.js';
@@ -1730,8 +1730,13 @@ function scheduleSheet(recipe, date) {
   target.setHours(18, 0, 0, 0);
   if (target <= now) target.setDate(target.getDate() + 1);
   if (saved?.ready > now && (!date || date === ymd(new Date(saved.ready)))) target.setTime(saved.ready);
-  const prep = saved?.prep ?? recipe.prepTime;
-  const cook = saved?.cook ?? recipe.cookTime;
+  const timing = recipeTiming(recipe);
+  const { variants } = timing;
+  const active = saved?.active && saved.ready > now && (!date || date === ymd(new Date(saved.ready)));
+  let selected = variants.find(v => active && v.mode === saved.mode) || variants[0];
+  let automatic = !active;
+  const prep = active ? saved.prep : timing.prep;
+  const cook = active ? saved.cook : selected.cook;
   const number = (name, title, value, max = 10080) => `<label class="field"><span>${title}</span>
     <input type="number" inputmode="numeric" min="0" max="${max}" required name="${name}" value="${esc(value ?? '')}"></label>`;
   const sheet = openSheet(`<h2 class="sheet-title">Ready by</h2>
@@ -1741,10 +1746,16 @@ function scheduleSheet(recipe, date) {
         <label class="field"><span>Serve on</span><input required name="day" type="date" value="${esc(date || ymd(target))}"></label>
         <label class="field"><span>Serve at</span><input required name="clock" type="time" value="${target.toTimeString().slice(0,5)}"></label>
       </div>
-      <p class="small muted">Check the recipe for timing. For a slow cooker, use the duration for your chosen Low or High setting.</p>
+      ${selected.mode ? `<div class="seg" aria-label="Slow cooker setting">${variants.map(v =>
+        `<button type="button" data-heat="${v.mode}">${v.mode === 'low' ? 'Low' : 'High'} · ${P.formatMinutes(v.main)}</button>`).join('')}</div>` : ''}
+      <p class="small muted" id="timingSource"></p>
+      <div class="ready-preview" aria-live="polite"></div>
+      <details class="ready-edit" ${cook ? '' : 'open'}>
+        <summary>Adjust times &amp; reminders</summary>
+        <button type="button" class="link-btn" id="useSteps">Use recipe times</button>
       <div class="ready-fields">
         ${number('prep','Prep · min',prep)}
-        ${number('rest','Rest · min',saved?.rest ?? 0)}
+        ${number('rest','Rest · min',active ? saved.rest : timing.rest)}
         ${number('hours','Cook · hours',cook ? Math.floor(cook / 60) : 0,168)}
         ${number('mins','Cook · min',cook ? cook % 60 : 0,59)}
       </div>
@@ -1752,7 +1763,7 @@ function scheduleSheet(recipe, date) {
       <label class="field"><span>Extra check · minutes before cooking ends</span>
         <input name="before" type="number" min="0" max="10080" inputmode="numeric" placeholder="Optional" value="${esc(saved?.before || '')}"></label>
       <label class="field" hidden id="checkLabel"><span>Reminder</span><input name="note" maxlength="64" placeholder="Check the potatoes" value="${esc(saved?.note || '')}"></label>
-      <div class="ready-preview" aria-live="polite"></div>
+      </details>
       <p class="small muted">Keep Forkful open for alerts. For a locked phone, import the calendar file and check that alerts are enabled. Calendar reminders must be changed or removed separately.</p>
       <button class="btn primary full" type="submit">${saved?.active ? 'Replace reminders' : S.getRecipe(recipe.id) ? 'Set reminders' : 'Save recipe & set reminders'}</button>
       <button class="btn soft full" type="button" id="exportTimes">${icon('calendar')} Download calendar (.ics)</button>
@@ -1762,17 +1773,61 @@ function scheduleSheet(recipe, date) {
   const fields = form.elements;
   const preview = form.querySelector('.ready-preview');
   const id = P.uid('meal');
+  const heatButtons = form.querySelectorAll('[data-heat]');
+  const source = form.querySelector('#timingSource');
+  let usingSaved = active;
+  function fill(v) {
+    selected = v;
+    usingSaved = false;
+    fields.prep.value = timing.prep;
+    fields.rest.value = timing.rest;
+    fields.hours.value = Math.floor(v.cook / 60);
+    fields.mins.value = v.cook % 60;
+  }
+  heatButtons.forEach(b => { b.onclick = () => {
+    automatic = false;
+    fill(variants.find(v => v.mode === b.dataset.heat));
+    draw();
+  }; });
+  form.querySelector('#useSteps').onclick = () => {
+    automatic = true;
+    fill(selected);
+    draw();
+  };
   function draw() {
     const ready = new Date(fields.day.value + 'T' + fields.clock.value);
+    if (automatic && variants.length > 1) {
+      fill(variants.find(v => ready - (timing.prep + timing.rest + v.cook) * 60000 > Date.now()) || variants.at(-1));
+    }
     const plan = { id, ready: ready.getTime(), prep: fields.prep.valueAsNumber,
       cook: fields.hours.valueAsNumber * 60 + fields.mins.valueAsNumber, rest: fields.rest.valueAsNumber,
       halfway: fields.half.checked, before: Number(fields.before.value), note: fields.note.value.trim() };
+    const matches = plan.cook === selected.cook;
+    plan.mode = usingSaved ? saved.mode : matches ? selected.mode : '';
+    plan.alerts = usingSaved ? saved.alerts : matches ? selected.alerts : [];
+    plan.startLabel = usingSaved ? saved.startLabel : matches ? selected.startLabel : '';
+    heatButtons.forEach(b => {
+      const on = b.dataset.heat === plan.mode;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    const parts = [];
+    if (usingSaved) parts.push('Saved reminders');
+    if (plan.prep) parts.push(P.formatMinutes(plan.prep) + ' prep' + (timing.estimated && timing.prep === plan.prep ? ' (estimate)' : ''));
+    if (matches && plan.mode) {
+      if (selected.lead) parts.push(P.formatMinutes(selected.lead) + ' initial cooking');
+      parts.push(P.formatMinutes(selected.main) + ' on ' + plan.mode.toUpperCase());
+      if (selected.tail) parts.push(P.formatMinutes(selected.tail) + ' finishing');
+    } else if (plan.cook) parts.push(P.formatMinutes(plan.cook) + ' cooking');
+    if (plan.rest) parts.push(P.formatMinutes(plan.rest) + ' rest');
+    source.textContent = parts.join(' · ') + (matches && timing.ranged && !usingSaved ? '. Includes the longer end of time ranges.' : '') +
+      (automatic && variants.length > 1 && selected.mode === 'high' ? ' Low would start in the past.' : '');
     form.querySelector('#checkLabel').hidden = !plan.before;
     const events = timeline(plan);
     const time = Date.now();
     let error = '';
     if (!form.checkValidity() || !events.length) error = plan.cook && plan.before >= plan.cook
-      ? 'Set the extra check inside the cooking time.' : 'Enter prep minutes (0 if none) and a cooking time greater than zero.';
+      ? 'Set the extra check inside the cooking time.' : !plan.cook && !selected.cook ? 'No clear cooking duration found. Add it under Adjust times.' : 'Check the times under Adjust times.';
     else if (ready.toTimeString().slice(0,5) !== fields.clock.value) error = 'Choose a valid local time on this date.';
     else if (plan.ready <= time) error = 'Choose a future serving time.';
     else if (events[0].at <= time) error = 'The start time has passed. If you haven’t started, serve at ' +
@@ -1783,7 +1838,13 @@ function scheduleSheet(recipe, date) {
     form.querySelectorAll('button[type=submit], #exportTimes').forEach(b => { b.disabled = !valid; });
     return valid ? plan : null;
   }
-  form.oninput = draw;
+  form.oninput = e => {
+    if (['prep', 'rest', 'hours', 'mins'].includes(e.target.name)) {
+      automatic = false;
+      usingSaved = false;
+    }
+    draw();
+  };
   form.onsubmit = e => {
     e.preventDefault();
     const plan = draw();
