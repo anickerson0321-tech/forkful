@@ -1175,7 +1175,7 @@ function importSheet(mode = 'menu', prefill = {}) {
       ${navigator.clipboard?.readText ? `<button class="btn primary full paste-smart" id="smartPaste">${icon('sparkle')} Paste what you copied</button>
       <p class="muted small center paste-hint">Works with a copied link or a copied caption.</p>` : ''}
       <div class="import-options">
-        <button class="import-opt" data-mode="link"><span class="io-ic">${icon('link')}</span><span><strong>Paste a link</strong><small>TikTok, YouTube, Facebook, Instagram or any recipe site</small></span>${icon('fwd')}</button>
+        <button class="import-opt" data-mode="link"><span class="io-ic">${icon('link')}</span><span><strong>Paste a link</strong><small>YouTube Shorts, TikTok, Facebook, Instagram or recipe sites</small></span>${icon('fwd')}</button>
         <button class="import-opt" data-mode="search"><span class="io-ic">${icon('search')}</span><span><strong>Search recipes</strong><small>Recipes from cooking websites, saved in one tap</small></span>${icon('fwd')}</button>
         <button class="import-opt" data-mode="scan"><span class="io-ic">${icon('camera')}</span><span><strong>Scan a screenshot or photo</strong><small>Best for Instagram & Facebook: screenshot the caption</small></span>${icon('fwd')}</button>
         <button class="import-opt" data-mode="text"><span class="io-ic">${icon('text')}</span><span><strong>Paste text</strong><small>A caption, a message from a friend, your notes</small></span>${icon('fwd')}</button>
@@ -1208,9 +1208,10 @@ function importSheet(mode = 'menu', prefill = {}) {
     s.set(`${backBtn}
       <h2 class="sheet-title">Import from a link</h2>
       <form id="linkForm" class="stack">
-        <div class="paste-row"><input id="linkInput" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://www.tiktok.com/@chef/video/…" value="${esc(value)}" required>
+        <div class="paste-row"><input id="linkInput" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste a YouTube Short or recipe link" value="${esc(value)}" required>
         ${navigator.clipboard?.readText ? `<button type="button" class="btn ghost sm" id="pasteBtn">Paste</button>` : ''}</div>
-        <div class="platforms"><span>TikTok</span><span>YouTube</span><span>Facebook</span><span>Instagram</span><span>Pinterest</span><span>Blogs & sites</span></div>
+        <div class="platforms"><span>YouTube Shorts</span><span>TikTok</span><span>Facebook</span><span>Instagram</span><span>Pinterest</span><span>Blogs & sites</span></div>
+        <p class="muted small">For Shorts, Forkful reads the creator's full written description. If a recipe is only spoken or shown in the video, copy or scan its caption instead.</p>
         <div id="linkStatus"></div>
         <button class="btn primary full" id="linkGo">${icon('sparkle')} Import recipe</button>
       </form>`);
@@ -1219,7 +1220,7 @@ function importSheet(mode = 'menu', prefill = {}) {
     const status = s.el.querySelector('#linkStatus');
     const btn = s.el.querySelector('#linkGo');
     s.el.querySelector('#pasteBtn')?.addEventListener('click', async () => {
-      try { input.value = (await navigator.clipboard.readText()).trim(); } catch { toast('Clipboard access was blocked — long-press to paste'); }
+      try { input.value = (await navigator.clipboard.readText()).trim(); btn.hidden = false; } catch { toast('Clipboard access was blocked — long-press to paste'); }
     });
     s.el.querySelector('#linkForm').onsubmit = async (e) => {
       e.preventDefault();
@@ -1231,13 +1232,13 @@ function importSheet(mode = 'menu', prefill = {}) {
       } catch (err) {
         btn.disabled = false;
         const partial = err instanceof ImportError ? err.partial : {};
-        const social = ['instagram', 'facebook'].includes(partial.source?.platform);
+        const social = ['instagram', 'facebook', 'youtube'].includes(partial.source?.platform);
         const log = partial.log || [];
         status.innerHTML = `<div class="error">${esc(err.message || 'Import failed')}</div>
           <div class="stack">
             ${partial.caption ? `<button type="button" class="btn primary full" id="toCaption">${icon('text')} Use the caption we found</button>` : ''}
             ${social ? `<button type="button" class="btn ${partial.caption ? 'soft' : 'primary'} full" id="toScan">${icon('camera')} Scan a screenshot of the caption</button>
-            <p class="muted small">Take a screenshot of the post's caption (tap “more” first so the whole recipe shows), then pick it here.</p>` : ''}
+            <p class="muted small">Open the post or Short, expand its description, then copy the recipe or scan a screenshot of the written instructions.</p>` : ''}
             <button type="button" class="btn ${social || partial.caption ? 'soft' : 'primary'} full" id="toSearch">${icon('search')} Find a matching recipe</button>
             ${partial.caption ? '' : `<button type="button" class="btn soft full" id="toText">${icon('text')} Paste the caption instead</button>`}
             ${log.length ? `<details class="import-log"><summary>Details</summary><ol>${log.map((l) => `<li>${esc(l)}</li>`).join('')}</ol>

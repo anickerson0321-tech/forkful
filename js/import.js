@@ -3,6 +3,7 @@ import {
   extractRecipeFromHtml, parseRecipeText, platformFromUrl, hostFromUrl, cleanSocialCaption,
   recipeFromMealDb, guessDishFromUrl, textFromEmbedHtml, looksLikeLoginWall,
   instagramShortcode, parseInstagramEmbed, describePage, parseMarkdownRecipe, parseSearchResults,
+  youtubeVideoId, parseYouTubePage,
 } from './parse.js';
 
 // Most sites don't send CORS headers, so a static app needs a relay to read their HTML.
@@ -55,10 +56,15 @@ function serverUrl(server, url, ua) {
 
 // Fetches a page: your own import server first (if set), then directly, then the
 // public relays in parallel. Every attempt is written to ctx.log for the Details view.
-async function fetchPage(url, ctx, label, { ua } = {}) {
+async function fetchPage(url, ctx, label, { ua, accept = () => true } = {}) {
+  const checked = async (target, opts) => {
+    const text = await readPage(target, opts);
+    if (!accept(text)) throw new Error('page did not contain a complete recipe');
+    return text;
+  };
   if (ctx.server) {
     try {
-      const text = await readPage(serverUrl(ctx.server, url, ua));
+      const text = await checked(serverUrl(ctx.server, url, ua));
       ctx.log.push(`${label} via your import server: ${describePage(text)}`);
       return text;
     } catch (e) {
@@ -66,7 +72,7 @@ async function fetchPage(url, ctx, label, { ua } = {}) {
     }
   }
   try {
-    const text = await readPage(url);
+    const text = await checked(url);
     ctx.log.push(`${label} directly: ${describePage(text)}`);
     return text;
   } catch (e) {
@@ -75,7 +81,7 @@ async function fetchPage(url, ctx, label, { ua } = {}) {
   if (!ctx.useProxy) throw new Error('Import helper is off');
   const stop = new AbortController();
   try {
-    const { text, via } = await Promise.any(RELAYS.map((r) => readPage(r.url(url), { headers: r.headers, signal: stop.signal })
+    const { text, via } = await Promise.any(RELAYS.map((r) => checked(r.url(url), { headers: r.headers, signal: stop.signal })
       .then((t) => ({ text: t, via: r.name }), (e) => { if (!stop.signal.aborted) ctx.log.push(`${label} via ${r.name}: failed (${e.message})`); throw e; })));
     ctx.log.push(`${label} via ${via}: ${describePage(text)}`);
     return text;
@@ -178,20 +184,31 @@ export async function importFromUrl(input, { useProxy = true, server = '' } = {}
   }
 
   if (platform === 'youtube') {
+    const id = youtubeVideoId(url);
+    if (!id) throw new ImportError('That is not a single YouTube video or Short. Copy its Share link.', partial);
+    const watch = 'https://www.youtube.com/watch?v=' + id;
+    partial = { ...partial, image: 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg' };
+    let result;
     try {
-      const html = await fetchPage(url, ctx, 'YouTube page');
-      const desc = html.match(/"shortDescription":"((?:[^"\\]|\\.)*)"/);
-      const title = html.match(/<meta name="title" content="([^"]*)"/)?.[1] || '';
-      const id = url.match(/(?:v=|youtu\.be\/|shorts\/)([\w-]{11})/)?.[1];
-      const image = id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : '';
-      if (desc) {
-        const fixedTitle = title ? extractRecipeFromHtml(`<title>${title}</title>`).title : '';
-        const text = JSON.parse(`"${desc[1]}"`);
-        const parsed = parseRecipeText(text);
-        partial = { ...partial, title: fixedTitle || parsed.title, image, caption: text, query: fixedTitle || partial.query };
-        if (hasRecipe(parsed)) return finish({ ...parsed, title: fixedTitle || parsed.title, image }, url, platform);
-      }
-    } catch { /* fall through */ }
+      await fetchPage(watch, ctx, 'YouTube full description', {
+        accept: (html) => {
+          const found = parseYouTubePage(html, id);
+          if (!found) return false;
+          if (found.title || (found.caption?.length || 0) > (partial.caption?.length || 0)) {
+            partial = { ...partial, title: found.title || partial.title, query: found.title || partial.query,
+              caption: (found.caption?.length || 0) > (partial.caption?.length || 0) ? found.caption : partial.caption };
+          }
+          if (!found.complete) return false;
+          result = found;
+          return true;
+        },
+      });
+      if (result) return finish(result, url, platform, result.author);
+    } catch { /* explain missing recipe instead of falling through to unrelated recommendations */ }
+    throw new ImportError(partial.caption
+      ? 'YouTube showed a description, but it did not contain a complete ingredient list and directions. Review the caption or find a matching recipe.'
+      : 'Could not read a complete recipe from this YouTube Short. Open its description and copy or scan the recipe if it is written there.',
+    partial);
   }
 
   const social = SOCIAL_NAMES[platform];

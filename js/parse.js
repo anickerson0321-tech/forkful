@@ -736,6 +736,104 @@ export function platformFromUrl(url) {
   }
 }
 
+// Shorts, watch URLs and YouTube share links all refer to the same video.
+// Only accept exact YouTube domains, never lookalike hostnames.
+export function youtubeVideoId(url) {
+  try {
+    const u = new URL(url);
+    if (!/^https?:$/.test(u.protocol)) return '';
+    const host = u.hostname.toLowerCase();
+    const segments = u.pathname.split('/').filter(Boolean);
+    const id = host === 'youtu.be' ? segments[0]
+      : /^(?:www\.|m\.|music\.)?youtube\.com$/.test(host)
+        ? (segments[0] === 'watch' ? u.searchParams.get('v') : ['shorts', 'embed', 'live'].includes(segments[0]) && segments[1])
+        : '';
+    return typeof id === 'string' && /^[\w-]{11}$/.test(id) ? id : '';
+  } catch { return ''; }
+}
+
+// YouTube sometimes returns no player response but still includes the complete
+// creator description in the watch page's display data. Read the relevant
+// JSON objects rather than the truncated social-preview metadata.
+function youtubeObject(html, key) {
+  const match = new RegExp('"' + key + '"\\s*:\\s*\\{').exec(html);
+  if (!match) return null;
+  const start = match.index + match[0].length - 1;
+  let depth = 0, quoted = false, escaped = false;
+  for (let i = start; i < Math.min(html.length, start + 500000); i++) {
+    const ch = html[i];
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') quoted = false;
+      continue;
+    }
+    if (ch === '"') quoted = true;
+    else if (ch === '{') depth++;
+    else if (ch === '}' && --depth === 0) {
+      try { return JSON.parse(html.slice(start, i + 1)); } catch { return null; }
+    }
+  }
+  return null;
+}
+
+function youtubeText(value) {
+  if (typeof value === 'string') return value;
+  return value?.simpleText || value?.content || value?.runs?.map((r) => r.text || '').join('') || '';
+}
+
+export function parseYouTubeCaption(caption, title = '') {
+  // A serving count written on the ingredient heading is metadata, not food.
+  const cleaned = String(caption || '').replace(/\r/g, '')
+    .replace(/^\s*ingredients?\s*:\s*(?:this\s+)?(?:makes?|serves?|yield|servings?)\s*[:\-]?\s*(\d+)\s*(?:meals?|servings?|portions?)?\s*$/gim, 'Ingredients:\n')
+    .replace(/^\s*(?:follow (?:me )?for more|save (?:this|for later)|(?:my )?cookbook (?:in|link in) (?:my )?bio)[^\n]*$/gim, '');
+  const servings = extractMeta(caption).servings;
+  const parsed = parseRecipeText([title, cleaned].filter(Boolean).join('\n'));
+  if (title) parsed.title = title;
+  if (servings) parsed.servings = servings;
+  // Tags such as #mac&cheese aren't cooking instructions.
+  parsed.instructions = parsed.instructions.filter((line) => !/^#[^\s]+(?:\s+#[^\s]+)*$/.test(line));
+  const preamble = cleaned.split(/\bingredients?\s*:/i)[0] || '';
+  if (/\bper\s+(?:meal|serving|portion)\b/i.test(title + ' ' + preamble)) {
+    const calories = preamble.match(/(\d+(?:\.\d+)?)\s*(?:kcal|calories|cals)\b/i);
+    const macro = (name) => preamble.match(new RegExp('(\\d+(?:\\.\\d+)?)\\s*g\\s*' + name + '\\b', 'i'));
+    const protein = macro('protein'), fat = macro('fat'), carbs = macro('(?:carbs|carbohydrates)');
+    if (calories && protein && fat && carbs) {
+      parsed.nutrition = { calories: +calories[1], protein: +protein[1], fat: +fat[1], carbs: +carbs[1] };
+    }
+  }
+  // Only auto-save when both lists are actually present; a teaser/preview is
+  // never treated as a recipe. Preserve any available caption for manual review.
+  const ingredientRows = parsed.ingredients.filter((line) => !isHeaderLine(line));
+  const hasIngredientSection = /(?:^|\n)\s*(?:ingredients?|what you'll need|you'll need)\s*[:：]?\s*(?:\n|$)/i.test(cleaned);
+  const hasSteps = /(?:^|\n)\s*(?:(?:directions?|instructions?|method|steps?|how to make(?: it)?)\s*[:：]?|\d+[.)]\s+\S.*)/i.test(cleaned);
+  const complete = ingredientRows.length >= 2 && parsed.instructions.length > 0 && hasIngredientSection && hasSteps;
+  return { ...parsed, complete };
+}
+
+export function parseYouTubePage(html, id) {
+  html = String(html || '');
+  const player = youtubeObject(html, 'videoDetails');
+  const endpoint = youtubeObject(html, 'currentVideoEndpoint');
+  // Failing closed avoids extracting a recipe from a recommended video or
+  // consent page when a relay returns the wrong video.
+  if (!id || (player?.videoId !== id && endpoint?.watchEndpoint?.videoId !== id)) return null;
+  const primary = youtubeObject(html, 'videoPrimaryInfoRenderer');
+  const secondary = youtubeObject(html, 'videoSecondaryInfoRenderer');
+  const panel = youtubeObject(html, 'expandableVideoDescriptionBodyRenderer');
+  const title = player?.title || youtubeText(primary?.title) || metaContent(html, 'og:title') || metaContent(html, 'title');
+  const author = player?.author || youtubeText(secondary?.owner?.videoOwnerRenderer?.title);
+  const candidates = [player?.shortDescription, youtubeText(secondary?.attributedDescription),
+    youtubeText(secondary?.description), youtubeText(panel?.attributedDescriptionBodyText)]
+    .filter((x) => typeof x === 'string' && x.trim()).sort((a, b) => b.length - a.length);
+  let partial = { title, author, caption: candidates[0] || '', image: 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg' };
+  for (const caption of candidates) {
+    const parsed = parseYouTubeCaption(caption, title);
+    if (parsed.complete) return { ...partial, ...parsed, caption };
+  }
+  return { ...partial, complete: false };
+}
+
 export function hostFromUrl(url) {
   try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; }
 }

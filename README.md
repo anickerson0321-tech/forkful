@@ -30,6 +30,12 @@ Forkful is an installable web app (PWA) that copies ReciMe's core features. You 
 
 ## Plan when to start cooking
 
+### Import YouTube Shorts
+
+Copy the video's Share link, then use **＋ → Paste a link** (or **Paste what you copied**). Forkful opens the same video's regular watch page and reads the full creator description, not the shortened preview. When the description contains ingredients and cooking directions, the recipe is saved for review with the original video link. Servings and nutrition are included when the creator states them clearly.
+
+The import helper or your optional import server may be needed because YouTube does not permit direct cross-origin page reads. If the description is missing, incomplete, or only contains a teaser, Forkful won't invent ingredients: open the video's description and copy or scan the written recipe, or use **Find a matching recipe**. This is description import, not automatic analysis of video frames or spoken words.
+
 Open a recipe and tap **Ready by**, or choose it from a recipe’s menu in **Plan**. Choose a serving date and time. Forkful reads recipe timing and instructions on this device and proposes a schedule. For a slow cooker, switch between available Low and High times. It uses the longer end of ranges and selects High if Low would start in the past. Check the preview, especially for overlapping steps. Missing prep defaults to a labeled 15-minute estimate. Use **Adjust times & reminders** to change any duration or add a check.
 
 For older imports of [Kitchen Momy's shepherd’s pie soup](https://www.kitchenmomy.com/crockpot-shepherds-pie-soup/), missing timing can be filled from the published instructions, including browning and the final High stage.
