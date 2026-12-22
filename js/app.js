@@ -3,7 +3,7 @@ import * as S from './store.js';
 import { SAMPLE_RECIPES, DISCOVER_CATEGORIES } from './samples.js';
 import * as K from './kitchen.js';
 import * as D from './discover.js';
-import { importFromUrl, searchRecipes, searchWeb, testServer, webSearchUrl, ocrImage, compressImage, ImportError } from './import.js';
+import { RECIPE_SITES, importFromUrl, searchRecipes, searchWeb, testServer, webSearchUrl, ocrImage, compressImage, ImportError } from './import.js';
 
 const state = S.state;
 const DEPLOY_URL = 'https://deploy.workers.cloudflare.com/?url=https://github.com/anickerson0321-tech/forkful/tree/main/worker';
@@ -12,7 +12,7 @@ const view = $('#view');
 
 const ui = {
   search: '', sort: 'recent', discoverCat: 'all', discoverSearch: '', detailTab: 'ingredients',
-  servings: {}, have: {}, units: null, weekOffset: 0, draft: null,
+  servings: {}, have: {}, weekOffset: 0, draft: null,
   rowData: {}, rowLoading: {}, kitchenLoc: 'auto', makeResults: [], prepIdeas: [],
 };
 
@@ -104,8 +104,13 @@ function totalTime(r) {
   return (r.prepTime || 0) + (r.cookTime || 0);
 }
 
+function unitSelector(size = 'sm') {
+  const units = currentUnits();
+  return `<div class="seg ${size}" role="group" aria-label="Measurement units">${[['original', 'Original'], ['us', 'US'], ['metric', 'Metric']].map(([v, l]) => `<button class="${units === v ? 'on' : ''}" aria-pressed="${units === v}" data-action="units" data-u="${v}">${l}</button>`).join('')}</div>`;
+}
+
 function currentUnits() {
-  return ui.units || state.settings.units || 'original';
+  return state.settings.units || 'original';
 }
 
 function ymd(d) {
@@ -429,7 +434,7 @@ function kitchenCandidates() {
   const titles = new Set(mine.map((r) => r.title.toLowerCase()));
   const others = [...SAMPLE_RECIPES, ...D.cachedRecipes(), ...D.cachedMeals()]
     .filter((r) => !titles.has(r.title.toLowerCase()) && !mine.some((x) => x.sampleId === r.id));
-  return [...mine, ...others];
+  return [...mine, ...new Map(others.map((r) => [r.id, r])).values()];
 }
 
 // Looks up more recipes that use the main things in the kitchen (once per session per item),
@@ -439,10 +444,18 @@ function fetchKitchenRecipes(done) {
   const soon = K.useSoon(state.pantry, { within: 5 }).map((it) => it.name);
   const proteins = state.pantry.filter((it) => P.categorize(it.name) === 'Meat & Seafood').map((it) => it.name);
   const produce = state.pantry.filter((it) => P.categorize(it.name) === 'Produce').map((it) => it.name);
-  const names = [...new Set([...proteins, ...soon, ...produce])].filter((n) => !lookedUp.has(n)).slice(0, 4);
+  const names = [...new Set([...proteins, ...soon, ...produce, ...state.pantry.map((it) => it.name)])].slice(0, 4).filter((n) => !lookedUp.has(n));
   if (!names.length) return false;
   names.forEach((n) => lookedUp.add(n));
-  D.mealsUsing(names).then((found) => { if (found.length) done(); }).catch(() => {});
+  const options = { useProxy: state.settings.useProxy !== false, server: state.settings.importServer || '' };
+  const tasks = [D.mealsUsing(names), D.websiteMeals(names[0], options)];
+  let pending = tasks.length;
+  for (const task of tasks) {
+    task.catch(() => []).then((found) => {
+      pending--;
+      if (found.length || !pending) done();
+    });
+  }
   return true;
 }
 
@@ -586,13 +599,14 @@ function kitchenPlanSheet() {
   const dayLabel = (i) => (i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : fmtDay(addDays(today, i), { weekday: 'short' }));
   let searching = fetchKitchenRecipes(() => { searching = false; if (s.el.isConnected) draw(); });
   const draw = () => {
+    const keepMissing = s.el.querySelector('#kpMissing')?.checked ?? true;
     const picks = K.suggestPlan(kitchenCandidates(), state.pantry, { days, assumeBasics: state.settings.assumeBasics !== false });
     s.set(`<h2 class="sheet-title">Meals from your kitchen</h2>
       <p class="muted small">Dinners that use what you have, starting with food that needs using soon.</p>
       <div class="seg">${[3, 5, 7].map((n) => `<button class="${n === days ? 'on' : ''}" data-days="${n}">${n} days</button>`).join('')}</div>
       ${picks.length ? `<ol class="kplan">${picks.map((m, i) => `<li><span class="kday">${dayLabel(i)}</span>${thumb(m.recipe, 'mini')}<div><strong>${esc(m.recipe.title)}</strong>
         <small>${m.missing.length ? `Missing ${m.missing.length}: ${esc(m.missing.map((l) => P.parseIngredient(l).name).join(', '))}` : 'You have everything'}${m.usesSoon ? ' · uses food to use soon' : ''}</small></div></li>`).join('')}</ol>
-        ${picks.some((m) => m.missing.length) ? '<label class="check-row"><input type="checkbox" id="kpMissing" checked> Add the missing ingredients to my shopping list</label>' : ''}
+        ${picks.some((m) => m.missing.length) ? `<label class="check-row"><input type="checkbox" id="kpMissing" ${keepMissing ? 'checked' : ''}> Add the missing ingredients to my shopping list</label>` : ''}
         <button class="btn primary full" id="kpGo">${icon('calendar')} Add to meal plan</button>`
         : searching ? '<div class="loading center-load"><span class="spinner"></span> Looking for recipes that use what you have…</div>'
           : emptyState('🧺', 'No dinner matches yet', 'Add more of what you have (especially meat, fish or veg), or save a few dinner recipes, and try again.')}`);
@@ -705,6 +719,7 @@ const VIEWS = {
     return `
       ${topbar('Discover', { eyebrow: 'New picks every week' })}
       <label class="search">${icon('search')}<input id="dsearch" type="search" data-input="discoverSearch" placeholder="Search ideas…" value="${esc(q)}" autocomplete="off"></label>
+      <button class="btn soft full web-search-btn" data-action="web-search">${icon('search')} Search Allrecipes &amp; more</button>
       <a class="feature" href="#/sample/${featured.id}">
         ${thumb(featured, 'feature-img')}
         <div class="feature-body"><span class="kicker">${icon('sparkle')} Recipe of the day</span><h2>${esc(featured.title)}</h2><p>${esc(featured.description)}</p>
@@ -891,13 +906,14 @@ const VIEWS = {
     const order = byRecipe ? [...groups.keys()].sort((a, b) => (a === 'Other items') - (b === 'Other items') || a.localeCompare(b)) : P.AISLE_ORDER.filter((a) => groups.has(a));
     const row = (g) => `<li class="gitem ${g.checked ? 'done' : ''}">
       <button class="gcheck" data-action="grocery-toggle" data-id="${g.id}" aria-label="${g.checked ? 'Uncheck' : 'Check'} ${esc(g.name)}">${icon('check')}</button>
-      <button class="gtext" data-action="grocery-toggle" data-id="${g.id}"><span class="gname">${P.groceryAmount(g) ? `<b>${esc(P.groceryAmount(g))}</b> ` : ''}${esc(g.name)}</span>
+      <button class="gtext" data-action="grocery-toggle" data-id="${g.id}"><span class="gname">${P.groceryAmount(g, currentUnits()) ? `<b>${esc(P.groceryAmount(g, currentUnits()))}</b> ` : ''}${esc(g.name)}</span>
       ${!byRecipe && g.recipes.length ? `<small>${esc(g.recipes.map((r) => r.title).join(', '))}</small>` : ''}</button>
       <button class="icon-btn sm ghost" data-action="grocery-remove" data-id="${g.id}" aria-label="Remove">${icon('x')}</button></li>`;
     const pct = items.length ? Math.round((done.length / items.length) * 100) : 0;
     return `
       ${topbar('Groceries', { eyebrow: items.length ? `${open.length} to buy · ${done.length} in cart` : 'Your shopping list', right: items.length ? `<button class="icon-btn" data-action="grocery-menu" aria-label="List options">${icon('more')}</button>` : '' })}
       ${groceryModeSeg('list')}
+      ${unitSelector('')}
       <form class="add-bar" data-submit="grocery-add">
         <input id="gadd" placeholder="Add an item, e.g. 2 lemons" autocomplete="off" enterkeyhint="done">
         <button class="btn primary sm" aria-label="Add item">${icon('plus')}</button>
@@ -1016,7 +1032,7 @@ function detail(r, { sample }) {
     ingredients: `
       <div class="ing-tools">
         <div class="stepper"><button data-action="serv" data-key="${key}" data-d="-1" aria-label="Fewer servings">${icon('minus')}</button><span><b>${serv}</b> serving${serv === 1 ? '' : 's'}</span><button data-action="serv" data-key="${key}" data-d="1" aria-label="More servings">${icon('plus')}</button></div>
-        <div class="seg sm">${[['original', 'Original'], ['us', 'US'], ['metric', 'Metric']].map(([v, l]) => `<button class="${units === v ? 'on' : ''}" data-action="units" data-u="${v}">${l}</button>`).join('')}</div>
+        ${unitSelector()}
       </div>
       ${parsed.length ? `<ul class="ings">${ingList}</ul>
       ${sample ? '' : `<p class="muted small center">Tap what you already have — we'll add the rest.</p>
@@ -1256,6 +1272,10 @@ function importSheet(mode = 'menu', prefill = {}) {
         <button class="btn primary sm" aria-label="Search">${icon('search')}</button>
       </form>
       ${server ? '' : `<p class="muted small search-tip">Tip: set up your import server in Profile and more sites will load, faster.</p>`}
+      <div class="chips wrap" role="group" aria-label="Recipe source">
+        ${[['', 'All sites'], ...Object.entries(RECIPE_SITES)].map(([site, name]) =>
+          `<button type="button" class="chip ${site ? '' : 'on'}" data-site="${site}" aria-pressed="${!site}">${name}</button>`).join('')}
+      </div>
       <div id="webResults"></div>
       <div id="dbResults"></div>
       <div class="web-fallback">
@@ -1271,7 +1291,11 @@ function importSheet(mode = 'menu', prefill = {}) {
     const web = s.el.querySelector('#webResults');
     const db = s.el.querySelector('#dbResults');
     const google = s.el.querySelector('#webSearch');
-    const syncGoogle = () => { google.href = webSearchUrl(input.value.trim() || 'dinner'); };
+    let site = '';
+    const syncGoogle = () => {
+      google.href = webSearchUrl(input.value.trim() || 'dinner', site);
+      google.textContent = site ? `Search ${RECIPE_SITES[site]} via Google ↗` : 'Search Google instead ↗';
+    };
     input.addEventListener('input', syncGoogle);
     syncGoogle();
     const extra = originUrl ? { notes: `Matched from: ${originUrl}` } : {};
@@ -1286,7 +1310,7 @@ function importSheet(mode = 'menu', prefill = {}) {
       web.innerHTML = `<div class="loading"><span class="spinner"></span> Searching recipe websites…</div>`;
       db.innerHTML = '';
 
-      searchRecipes(q).then((found) => {
+      if (!site) searchRecipes(q).then((found) => {
         if (mine !== seq || !found.length) return;
         db.innerHTML = `<h3 class="results-head">Classic recipes</h3><div class="result-grid">${found.slice(0, 6).map((r, i) => `<button type="button" class="result" data-d="${i}">
           ${thumb(r)}<span><strong>${esc(r.title)}</strong><small>${esc(r.description)}</small></span></button>`).join('')}</div>`;
@@ -1301,6 +1325,7 @@ function importSheet(mode = 'menu', prefill = {}) {
       };
       try {
         await searchWeb(q, {
+          site,
           useProxy,
           server,
           onResults: (results) => {
@@ -1321,7 +1346,13 @@ function importSheet(mode = 'menu', prefill = {}) {
             if (mine !== seq) return;
             const b = web.querySelector(`[data-w="${i}"]`);
             if (!b) return;
-            if (!recipe) { b.remove(); leftover(); return; }
+            if (!recipe) {
+              b.classList.remove('loading');
+              b.querySelector('.thumb')?.remove();
+              b.querySelector('small').textContent = list[i].site + ' · Open website ↗';
+              b.onclick = () => window.open(list[i].url, '_blank', 'noopener,noreferrer');
+              return;
+            }
             loaded[i] = recipe;
             const t = (recipe.prepTime || 0) + (recipe.cookTime || 0);
             const meta = [
@@ -1337,6 +1368,20 @@ function importSheet(mode = 'menu', prefill = {}) {
         leftover();
       }
     };
+    const sources = s.el.querySelectorAll('[data-site]');
+    sources.forEach((button) => {
+      button.onclick = () => {
+        site = button.dataset.site;
+        sources.forEach((b) => {
+          b.classList.toggle('on', b === button);
+          b.setAttribute('aria-pressed', String(b === button));
+        });
+        seq++;
+        web.innerHTML = db.innerHTML = '';
+        syncGoogle();
+        run();
+      };
+    });
     s.el.querySelector('#searchForm').onsubmit = (e) => { e.preventDefault(); run(); };
     s.el.querySelector('#foundForm').onsubmit = (e) => {
       e.preventDefault();
@@ -1927,7 +1972,7 @@ const actions = {
     ui.servings[el.dataset.key] = Math.max(1, Math.min(99, cur + +el.dataset.d));
     render();
   },
-  units(el) { ui.units = el.dataset.u; render(); },
+  units(el) { S.setSetting('units', el.dataset.u); },
   'toggle-have'(el) {
     const set = (ui.have[el.dataset.key] ||= new Set());
     const i = +el.dataset.i;
@@ -2045,7 +2090,7 @@ const actions = {
       { icon: 'share', label: 'Share list', run: () => {
         const open = state.groceries.filter((g) => !g.checked);
         const byAisle = P.AISLE_ORDER.map((a) => [a, open.filter((g) => g.aisle === a)]).filter(([, l]) => l.length);
-        const text = ['🛒 Grocery list', ...byAisle.flatMap(([a, l]) => ['', `${P.AISLE_EMOJI[a]} ${a}`, ...l.map((g) => `☐ ${[P.groceryAmount(g), g.name].filter(Boolean).join(' ')}`)])].join('\n');
+        const text = ['🛒 Grocery list', ...byAisle.flatMap(([a, l]) => ['', `${P.AISLE_EMOJI[a]} ${a}`, ...l.map((g) => `☐ ${[P.groceryAmount(g, currentUnits()), g.name].filter(Boolean).join(' ')}`)])].join('\n');
         shareOrCopy('Grocery list', text);
       } },
       { icon: 'check', label: 'Clear checked items', run: () => S.clearGroceries(true) },
