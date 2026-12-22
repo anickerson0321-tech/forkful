@@ -848,7 +848,9 @@ function mergeSource(items, item, recipeId, recipeTitle) {
   return items;
 }
 
-export function groceryAmount(item) {
+export function groceryAmount(item, system = 'original') {
+  // Keep the stored quantities exact for merging and switching back.
+  if (convertUnit(item.qty, item.unit, system).converted) return displayIngredient(item, 1, system).amount;
   if (item.qty == null) return '';
   let { qty, unit } = item;
   // Merged amounts can end up as "18 tbsp"; show them in the friendliest unit instead.

@@ -5,6 +5,7 @@ import { recipeFromMealDb } from './parse.js';
 import { searchWeb } from './import.js';
 
 export const ROWS = [
+  { id: 'allrecipes', emoji: '🍽️', title: 'Allrecipes', web: 'easy family dinner', site: 'allrecipes.com' },
   { id: 'crockpot', emoji: '🍲', title: 'Crock Pot & slow cooker', web: 'easy crock pot slow cooker dinner' },
   { id: 'italian', emoji: '🇮🇹', title: 'Italian', mealdb: 'a=Italian' },
   { id: 'chicken', emoji: '🍗', title: 'Chicken dinners', mealdb: 'c=Chicken' },
@@ -64,6 +65,7 @@ export function cachedRow(id) {
 }
 
 export function clearDiscoverCache() {
+  pendingPreviews.clear();
   try { localStorage.removeItem(CACHE_KEY); } catch { /* ignore */ }
 }
 
@@ -72,7 +74,10 @@ export function cachedRecipes() {
   return Object.values(readCache().rows).flat().filter((r) => r.ingredients?.length);
 }
 
+const pendingPreviews = new Map();
+
 export function findPreview(id) {
+  if (pendingPreviews.has(id)) return pendingPreviews.get(id);
   for (const items of Object.values(readCache().rows)) {
     const hit = items.find((r) => r.id === id);
     if (hit) return hit;
@@ -113,11 +118,13 @@ export async function loadRow(row, { useProxy = true, server = '', onUpdate = ()
     await searchWeb(row.web, {
       useProxy,
       server,
+      site: row.site,
       limit: PER_ROW + 2,
       onRecipe: (i, recipe) => {
         if (!recipe) return;
         byIndex[i] = { ...recipe, id: `web-${hashString(recipe.source?.url || recipe.title).toString(36)}` };
         items = byIndex.filter(Boolean).slice(0, PER_ROW);
+        pendingPreviews.set(byIndex[i].id, byIndex[i]);
         onUpdate(items);
       },
     });
@@ -169,6 +176,21 @@ function storeMeals(recipes) {
 function ingredientQueries(name) {
   const words = String(name).toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter((w) => w.length > 2);
   return [...new Set([words.join('_'), ...words.slice().reverse()])].filter(Boolean);
+}
+
+// Only send one ingredient per lookup. Keep complete recipes available for preview and planning.
+export async function websiteMeals(name, options) {
+  const found = [];
+  await searchWeb(name + ' dinner', {
+    ...options, limit: 5,
+    onRecipe(i, recipe) {
+      if (recipe?.ingredients?.length && recipe.instructions?.length) {
+        found.push({ ...recipe, id: `web-${hashString(recipe.source.url).toString(36)}` });
+      }
+    },
+  });
+  if (found.length) storeMeals(found);
+  return found;
 }
 
 export async function mealsUsing(names, { perIngredient = 6 } = {}) {

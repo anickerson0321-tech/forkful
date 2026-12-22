@@ -255,21 +255,47 @@ async function readAsMarkdown(url, ctx) {
 
 // ---------- Web recipe search ----------
 
-// Searches the web for recipe pages, then loads each one in the background and reports
-// full recipes (with photo, time and rating) as they arrive through onResult.
-export async function searchWeb(query, { useProxy = true, server = '', onResults = () => {}, onRecipe = () => {}, limit = 8 } = {}) {
-  const q = `${String(query).trim()} recipe`;
-  const ctx = { useProxy, server, log: [] };
-  let results = [];
-  const engines = [
-    `https://www.bing.com/search?format=rss&count=20&q=${encodeURIComponent(q)}`,
-    `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`,
-  ];
-  for (const engine of engines) {
+export const RECIPE_SITES = {
+  'allrecipes.com': 'Allrecipes',
+  'foodnetwork.com': 'Food Network',
+  'tasteofhome.com': 'Taste of Home',
+  'simplyrecipes.com': 'Simply Recipes',
+};
+
+function siteQuery(query, site) {
+  const scope = site ? ' site:' + site : '';
+  return `${String(query).trim()} recipe${scope}`;
+}
+
+async function searchPages(q, ctx, sites = []) {
+  for (const engine of ['https://www.bing.com/search?format=rss&count=20&q=', 'https://html.duckduckgo.com/html/?q=']) {
     try {
-      results = parseSearchResults(await fetchPage(engine, ctx, 'Search'));
-      if (results.length) break;
+      const pages = parseSearchResults(await fetchPage(engine + encodeURIComponent(q), ctx, 'Search'));
+      const matches = pages.filter(({ site }) => !sites.length || sites.some((s) => site === s || site.endsWith('.' + s)));
+      if (matches.length) return matches;
     } catch { /* try the next engine */ }
+  }
+  return [];
+}
+
+export async function searchWeb(query, { site = '', useProxy = true, server = '', onResults = () => {}, onRecipe = () => {}, limit = 8 } = {}) {
+  const ctx = { useProxy, server, log: [] };
+  const sites = Object.keys(RECIPE_SITES);
+  const q = siteQuery(query, site);
+  let results;
+  if (site) {
+    results = await searchPages(q, ctx, [site]);
+  } else {
+    // Keep general results, reserving half the slots for familiar publishers when available.
+    const scope = sites.map((s) => 'site:' + s).join(' OR ');
+    const [featured, general] = await Promise.all([
+      searchPages(`${q} (${scope})`, ctx, sites),
+      searchPages(q, ctx),
+    ]);
+    const first = sites.map((s) => featured.find((r) => r.site === s)).filter(Boolean);
+    const ordered = [...first, ...featured];
+    const unique = (rows) => [...new Map(rows.map((r) => [r.url, r])).values()];
+    results = unique([...unique(ordered).slice(0, Math.ceil(limit / 2)), ...general, ...featured]);
   }
   results = results.slice(0, limit);
   onResults(results);
@@ -325,8 +351,8 @@ export async function searchRecipes(query) {
   return out.slice(0, 18).map(recipeFromMealDb);
 }
 
-export function webSearchUrl(query) {
-  return `https://www.google.com/search?q=${encodeURIComponent(`${query} recipe`)}`;
+export function webSearchUrl(query, site = '') {
+  return `https://www.google.com/search?q=${encodeURIComponent(siteQuery(query, site))}`;
 }
 
 // ---------- OCR ----------
