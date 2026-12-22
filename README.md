@@ -28,6 +28,14 @@ Forkful is an installable web app (PWA) that copies ReciMe's core features. You 
 | Offline & install | A service worker keeps a copy of the app for offline use. It loads fresh files when online, so updates show up right away. It can be installed to the home screen on iOS and Android. |
 | Backup | Export or import all data as JSON. Supports light and dark themes. |
 
+## Plan when to start cooking
+
+Open a recipe and tap **Ready by**, or choose it from a recipe’s menu in **Plan**. Pick the serving date and time, then check the prep, cooking and resting times against the instructions. For a slow cooker, enter the duration for your chosen heat setting. If no prep is needed, enter 0.
+
+The timeline shows when to start. You can add a halfway reminder and a named check before cooking ends. **Set reminders** saves one schedule per recipe on this device. Reopen **Ready by** to replace or cancel it.
+
+Keep Forkful open for alerts. Your phone may suspend the app in the background. **Download calendar** creates an .ics file with future reminders. Import it into your calendar and verify its alerts. Changes in Forkful do not update previously imported calendar entries.
+
 ## Run it
 
 ```bash
