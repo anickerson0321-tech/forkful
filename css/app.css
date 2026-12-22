@@ -701,3 +701,18 @@ body.hide-tabbar .timer-tray { bottom: calc(16px + var(--safe-b)); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* Ready by */
+.ready-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 12px; }
+.ready-form .field { min-width:0; margin-bottom:10px; }
+.ready-form .field[hidden] { display:none; }
+.ready-form input:not([type=checkbox]) { min-width:0; max-width:100%; }
+.ready-form p { margin:0 0 12px; }
+.ready-form button { margin-bottom:10px; }
+.ready-preview { background:var(--surface-2); padding:12px; border-radius:14px; margin-bottom:12px; font-size:14px; }
+.ready-preview div { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 10px; padding:5px 0; overflow-wrap:anywhere; }
+.ready-preview div:first-child { color:var(--accent); font-weight:700; }
+.ready-preview p { margin:6px 0; }
+.timer-tray:has(.ringing) { z-index:65; }
+.timer.scheduled { animation:none; }
+.timer.scheduled small { white-space:normal; overflow-wrap:anywhere; opacity:1; font-size:14px; }

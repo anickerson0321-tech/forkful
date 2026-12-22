@@ -1,3 +1,4 @@
+import { timeline, dueEvent, calendar } from './schedule.js';
 import * as P from './parse.js';
 import * as S from './store.js';
 import { SAMPLE_RECIPES, DISCOVER_CATEGORIES } from './samples.js';
@@ -1075,6 +1076,7 @@ function detail(r, { sample }) {
       <div class="cta">
         ${sample ? `<button class="btn primary" data-action="save-sample" data-id="${r.id}" data-open="1">${icon('bookmark')} Save recipe</button>` : ''}
         <button class="btn ${sample ? 'soft' : 'primary'}" data-action="cook" data-id="${r.id}" data-sample="${sample ? 1 : ''}" ${r.instructions.length ? '' : 'disabled'}>${icon('play')} Start cooking</button>
+        <button class="btn soft" data-action="ready-by" data-id="${esc(r.id)}">${icon('timer')} Ready by${r.schedule?.active && r.schedule.ready > Date.now() ? ' · ' + esc(mealTime(r.schedule.ready)) : ''}</button>
         ${sample ? '' : `<div class="cta-row">
           <button class="btn soft" data-action="plan-recipe" data-id="${r.id}">${icon('calendar')} Plan</button>
           <button class="btn soft" data-action="to-groceries" data-id="${r.id}">${icon('cart')} Shop</button>
@@ -1715,6 +1717,120 @@ function renderCook() {
     ${ingPanel}`;
 }
 
+// ---------- Ready by ----------
+const mealTime = ms => new Date(ms).toLocaleString(undefined, {
+  weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+});
+
+function scheduleSheet(recipe, date) {
+  if (!recipe) return;
+  const saved = recipe.schedule;
+  const now = new Date();
+  const target = new Date(now);
+  target.setHours(18, 0, 0, 0);
+  if (target <= now) target.setDate(target.getDate() + 1);
+  if (saved?.ready > now && (!date || date === ymd(new Date(saved.ready)))) target.setTime(saved.ready);
+  const prep = saved?.prep ?? recipe.prepTime;
+  const cook = saved?.cook ?? recipe.cookTime;
+  const number = (name, title, value, max = 10080) => `<label class="field"><span>${title}</span>
+    <input type="number" inputmode="numeric" min="0" max="${max}" required name="${name}" value="${esc(value ?? '')}"></label>`;
+  const sheet = openSheet(`<h2 class="sheet-title">Ready by</h2>
+    <p class="muted small">${esc(recipe.title)}</p>
+    <form class="ready-form">
+      <div class="ready-fields">
+        <label class="field"><span>Serve on</span><input required name="day" type="date" value="${esc(date || ymd(target))}"></label>
+        <label class="field"><span>Serve at</span><input required name="clock" type="time" value="${target.toTimeString().slice(0,5)}"></label>
+      </div>
+      <p class="small muted">Check the recipe for timing. For a slow cooker, use the duration for your chosen Low or High setting.</p>
+      <div class="ready-fields">
+        ${number('prep','Prep · min',prep)}
+        ${number('rest','Rest · min',saved?.rest ?? 0)}
+        ${number('hours','Cook · hours',cook ? Math.floor(cook / 60) : 0,168)}
+        ${number('mins','Cook · min',cook ? cook % 60 : 0,59)}
+      </div>
+      <label class="check-row"><input type="checkbox" name="half" ${saved?.halfway ? 'checked' : ''}> Remind me halfway through cooking</label>
+      <label class="field"><span>Extra check · minutes before cooking ends</span>
+        <input name="before" type="number" min="0" max="10080" inputmode="numeric" placeholder="Optional" value="${esc(saved?.before || '')}"></label>
+      <label class="field" hidden id="checkLabel"><span>Reminder</span><input name="note" maxlength="64" placeholder="Check the potatoes" value="${esc(saved?.note || '')}"></label>
+      <div class="ready-preview" aria-live="polite"></div>
+      <p class="small muted">Keep Forkful open for alerts. For a locked phone, import the calendar file and check that alerts are enabled. Calendar reminders must be changed or removed separately.</p>
+      <button class="btn primary full" type="submit">${saved?.active ? 'Replace reminders' : S.getRecipe(recipe.id) ? 'Set reminders' : 'Save recipe & set reminders'}</button>
+      <button class="btn soft full" type="button" id="exportTimes">${icon('calendar')} Download calendar (.ics)</button>
+      ${saved?.active ? `<button type="button" class="link-btn" id="stopSchedule">Cancel Forkful reminders · ${esc(mealTime(saved.ready))}</button>` : ''}
+    </form>`, { className: 'tall' });
+  const form = sheet.el.querySelector('form');
+  const fields = form.elements;
+  const preview = form.querySelector('.ready-preview');
+  const id = P.uid('meal');
+  function draw() {
+    const ready = new Date(fields.day.value + 'T' + fields.clock.value);
+    const plan = { id, ready: ready.getTime(), prep: fields.prep.valueAsNumber,
+      cook: fields.hours.valueAsNumber * 60 + fields.mins.valueAsNumber, rest: fields.rest.valueAsNumber,
+      halfway: fields.half.checked, before: Number(fields.before.value), note: fields.note.value.trim() };
+    form.querySelector('#checkLabel').hidden = !plan.before;
+    const events = timeline(plan);
+    const time = Date.now();
+    let error = '';
+    if (!form.checkValidity() || !events.length) error = plan.cook && plan.before >= plan.cook
+      ? 'Set the extra check inside the cooking time.' : 'Enter prep minutes (0 if none) and a cooking time greater than zero.';
+    else if (ready.toTimeString().slice(0,5) !== fields.clock.value) error = 'Choose a valid local time on this date.';
+    else if (plan.ready <= time) error = 'Choose a future serving time.';
+    else if (events[0].at <= time) error = 'The start time has passed. If you haven’t started, serve at ' +
+      mealTime(Math.ceil(time / 60000) * 60000 + plan.ready - events[0].at) + ' or later. Only future alerts will be set.';
+    preview.innerHTML = events.map(e => `<div><span>${esc(e.label)}</span><b>${esc(mealTime(e.at))}</b></div>`).join('') +
+      (error ? `<p class="small">${esc(error)}</p>` : '');
+    const valid = events.length && form.checkValidity() && ready.toTimeString().slice(0,5) === fields.clock.value && plan.ready > time;
+    form.querySelectorAll('button[type=submit], #exportTimes').forEach(b => { b.disabled = !valid; });
+    return valid ? plan : null;
+  }
+  form.oninput = draw;
+  form.onsubmit = e => {
+    e.preventDefault();
+    const plan = draw();
+    if (!plan) return;
+    const r = S.getRecipe(recipe.id) || S.saveSample(recipe);
+    const old = r.schedule;
+    r.schedule = { ...plan, active: true, last: Date.now() };
+    if (!S.save()) { r.schedule = old; return; }
+    enableAlerts();
+    sheet.close();
+    toast('Next reminder · ' + mealTime(timeline(plan).find(e => e.at > r.schedule.last)?.at || plan.ready));
+  };
+  form.querySelector('#exportTimes').onclick = () => {
+    const plan = draw();
+    if (plan) download('Forkful.ics', calendar(plan, recipe.title), 'text/calendar;charset=utf-8');
+  };
+  const stop = form.querySelector('#stopSchedule');
+  if (stop) stop.onclick = () => {
+    saved.active = false;
+    if (!S.save()) { saved.active = true; return; }
+    sheet.close();
+    toast('Forkful reminders canceled');
+  };
+  draw();
+}
+
+function checkSchedules() {
+  const now = Date.now();
+  for (const r of state.recipes) {
+    const plan = r.schedule;
+    const event = dueEvent(plan, now);
+    if (!event) continue;
+    plan.last = event.at;
+    if (now >= plan.ready) plan.active = false;
+    S.save({ silent: true });
+    if (now - event.at > 300000) {
+      toast('Missed reminder · ' + event.label + ' · ' + r.title);
+      continue;
+    }
+    const alarm = { id: P.uid('t'), label: event.label, recipeTitle: r.title, done: true, scheduled: true };
+    timers.push(alarm);
+    ring(alarm);
+    renderTimers();
+  }
+}
+
+
 // ---------- Timers ----------
 
 const timers = [];
@@ -1722,12 +1838,16 @@ let tickHandle = null;
 let audioCtx = null;
 let alarmHandle = null;
 
-function startTimer(seconds, label, recipeTitle) {
+function enableAlerts() {
   try {
     audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
     audioCtx.resume?.();
   } catch { /* audio unavailable */ }
   if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+}
+
+function startTimer(seconds, label, recipeTitle) {
+  enableAlerts();
   timers.push({ id: P.uid('t'), label, recipeTitle, total: seconds, end: Date.now() + seconds * 1000, remaining: seconds, paused: false, done: false });
   if (!tickHandle) tickHandle = setInterval(tick, 500);
   tick();
@@ -1800,9 +1920,9 @@ function renderTimers() {
       }
       row.innerHTML = html;
       row.dataset.mode = mode;
-      row.className = `timer ${t.done ? 'ringing' : ''} ${t.paused ? 'paused' : ''}`;
+      row.className = `timer ${t.scheduled ? 'scheduled' : ''} ${t.done ? 'ringing' : ''} ${t.paused ? 'paused' : ''}`;
     }
-    const label = t.done ? 'Done!' : P.formatClock(t.remaining);
+    const label = t.done ? (t.scheduled ? 'Reminder' : 'Done!') : P.formatClock(t.remaining);
     const b = row.querySelector('b');
     if (b.textContent !== label) b.textContent = label;
   }
@@ -1837,15 +1957,16 @@ async function shareOrCopy(title, text) {
   }
 }
 
-function download(name, text) {
+function download(name, text, type = 'application/json') {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  a.href = URL.createObjectURL(new Blob([text], { type }));
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 const actions = {
+  'ready-by'(el) { scheduleSheet(S.getRecipe(el.dataset.id) || findSample(el.dataset.id)); },
   back(el) {
     if (navStack.length > 1) history.back();
     else replaceRoute(el.dataset.fallback || '#/recipes');
@@ -2060,6 +2181,7 @@ const actions = {
     const r = entry?.recipeId ? S.getRecipe(entry.recipeId) : null;
     const items = [];
     if (r) {
+      items.push({ icon: 'timer', label: 'Ready by', run: () => scheduleSheet(r, date) });
       items.push({ icon: 'play', label: 'Start cooking', run: () => openCook(r, (entry.servings || r.servings) / (r.servings || 1)) });
       items.push({ icon: 'cart', label: 'Add to grocery list', run: () => { const n = S.addRecipeToGroceries(r, entry.servings || r.servings); toast(`Added ${n} items`); } });
     }
@@ -2275,6 +2397,9 @@ applyTheme();
 navStack.push(location.hash || '#/recipes');
 render();
 handleShareTarget();
+checkSchedules();
+setInterval(checkSchedules, 5000);
+document.addEventListener('visibilitychange', checkSchedules);
 
 if (!state.settings.onboarded) {
   S.setSetting('onboarded', true);
