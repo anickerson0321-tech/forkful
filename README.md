@@ -30,7 +30,9 @@ Forkful is an installable web app (PWA) that copies ReciMe's core features. You 
 
 ## Plan when to start cooking
 
-Open a recipe and tap **Ready by**, or choose it from a recipe’s menu in **Plan**. Pick the serving date and time, then check the prep, cooking and resting times against the instructions. For a slow cooker, enter the duration for your chosen heat setting. If no prep is needed, enter 0.
+Open a recipe and tap **Ready by**, or choose it from a recipe’s menu in **Plan**. Choose a serving date and time. Forkful reads recipe timing and instructions on this device and proposes a schedule. For a slow cooker, switch between available Low and High times. It uses the longer end of ranges and selects High if Low would start in the past. Check the preview, especially for overlapping steps. Missing prep defaults to a labeled 15-minute estimate. Use **Adjust times & reminders** to change any duration or add a check.
+
+For older imports of [Kitchen Momy's shepherd’s pie soup](https://www.kitchenmomy.com/crockpot-shepherds-pie-soup/), missing timing can be filled from the published instructions, including browning and the final High stage.
 
 The timeline shows when to start. You can add a halfway reminder and a named check before cooking ends. **Set reminders** saves one schedule per recipe on this device. Reopen **Ready by** to replace or cancel it.
 

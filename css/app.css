@@ -716,3 +716,6 @@ body.hide-tabbar .timer-tray { bottom: calc(16px + var(--safe-b)); }
 .timer-tray:has(.ringing) { z-index:65; }
 .timer.scheduled { animation:none; }
 .timer.scheduled small { white-space:normal; overflow-wrap:anywhere; opacity:1; font-size:14px; }
+.ready-edit { margin-bottom:14px; }
+.ready-edit summary { color:var(--accent); font-weight:700; cursor:pointer; padding:8px 0; }
+.ready-form .seg button { margin:0; padding-inline:5px; }
