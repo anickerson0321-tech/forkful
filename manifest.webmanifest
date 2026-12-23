@@ -49,6 +49,18 @@
           "accept": [
             "image/*"
           ]
+        },
+        {
+          "name": "video",
+          "accept": [
+            "video/mp4",
+            "video/quicktime",
+            "video/mov",
+            "video/webm",
+            ".mp4",
+            ".mov",
+            ".webm"
+          ]
         }
       ]
     }

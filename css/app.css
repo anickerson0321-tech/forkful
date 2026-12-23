@@ -483,6 +483,32 @@ section { margin-bottom: 22px; }
 .sheet .muted { margin-bottom: 4px; }
 .back-link { margin-bottom: 10px; }
 
+/* Video imports */
+.video-form, .video-form fieldset, .video-form .stack { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.video-form fieldset { border: 0; padding: 0; margin: 0; }
+.video-form label { font-weight: 650; font-size: 0.94rem; }
+.video-form .field { margin: 0; }
+.video-form .field input { font-size: 1rem; font-weight: 400; }
+.video-selected { display: flex; gap: 10px; align-items: center; }
+.video-selected > span { flex: 1; overflow-wrap: anywhere; font-weight: 650; }
+.video-selected > .ic, .video-review .ic { color: var(--accent-text); }
+.video-connection, .video-review { background: var(--surface); border-radius: 16px; padding: 14px; box-shadow: var(--shadow); }
+.video-connection { font-size: 0.94rem; gap: 10px; }
+.video-connection a { text-decoration: underline; color: var(--accent-text); font-weight: 700; }
+.video-connection details p { margin-top: 8px; }
+.video-connection summary { color: var(--accent-text); cursor: pointer; font-weight: 650; }
+.remember-key { display: flex; gap: 9px; align-items: center; min-height: 34px; }
+.remember-key input { width: 19px; height: 19px; flex: none; accent-color: var(--accent); margin: 0; }
+.video-hint, .video-review p { font-size: 0.875rem; color: var(--ink-2); }
+.video-review { margin: 8px 0 16px; background: var(--accent-soft); }
+.video-review strong { display: flex; gap: 8px; align-items: center; }
+.video-review p { white-space: pre-line; margin-top: 6px; overflow-wrap: anywhere; }
+#videoStatus:empty { display: none; }
+#videoStatus .error { margin-bottom: 0; }
+#videoStatus .spinner { flex: none; }
+#videoGo, #descriptionOnly { padding-inline: 10px; }
+#videoBack + .sheet-title { margin-bottom: 8px; }
+
 .import-options { display: grid; gap: 10px; }
 .import-opt { display: flex; align-items: center; gap: 14px; text-align: left; padding: 14px; background: var(--surface); border-radius: 16px; box-shadow: var(--shadow); }
 .import-opt > span:nth-child(2) { flex: 1; display: grid; }

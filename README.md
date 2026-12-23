@@ -1,12 +1,13 @@
 # Forkful: a ReciMe-style recipe app
 
-Forkful is an installable web app (PWA) that copies ReciMe's core features. You can save recipes from social media and websites, cook step by step, plan the week, and shop from a grocery list sorted by aisle. There's no build step, no backend and no account. Everything runs in the browser and is saved on the device.
+Forkful is an installable web app (PWA) that copies ReciMe's core features. You can save recipes from social media and websites, cook step by step, plan the week, and shop from a grocery list sorted by aisle. The app runs in the browser and saves recipes on your device. There is no build step or Forkful account. Optional video analysis uses Google Gemini.
 
 ## Features
 
 | ReciMe feature | Forkful |
 | --- | --- |
-| Import from Instagram / TikTok / YouTube / Facebook / Pinterest / websites | Paste a link, use **Paste what you copied**, or share it to the installed app (Android share target). Recipe sites are read from their schema.org data. TikTok and YouTube captions are parsed into ingredients and steps. Instagram captions are read from the post's public embed page; public Facebook posts from Facebook's embed page. |
+| Import from Instagram / TikTok / YouTube / Facebook / Pinterest / websites | Paste a link, use **Paste what you copied**, or share it to the installed app (Android share target). Recipe sites are read from their schema.org data. TikTok captions and YouTube descriptions can be parsed into ingredients and steps. With video imports enabled, YouTube links go directly to the video model. Instagram captions are read from the post's public embed page; public Facebook posts from Facebook's embed page. |
+| Videos without captions | Share a public YouTube Short or use **＋ → Analyze video** with a link or clip. Gemini reads the visuals and audio. Review any missing amounts and save the draft. |
 | Screenshots of posts | Share a screenshot to the installed app (Android), or pick one under **Scan a screenshot or photo**. Text is read on the device, with dark-mode screenshots inverted first, and social-app clutter ("Liked by…", "View all comments", usernames) is removed before parsing. This works even when a post can't be read from its link. |
 | When a link can't be read | The error screen offers **Use the caption we found** (when part of a caption came through), **Scan a screenshot of the caption**, **Find a matching recipe** and **Paste the caption instead**, plus a **Details** list of every attempt that can be copied for troubleshooting. **Find a matching recipe** searches a free recipe database by dish name and shows photos, so you can pick the one that looks like the post. The original link is kept in the recipe's notes. There's also a Google search button and a box to paste the recipe link you find. Search is also available from the ＋ menu as **Find by dish name**. |
 | Recipe search | **Search recipes** (＋ menu, or from a Discover search) finds pages on cooking websites, loads each one in the background and shows cards with photo, rating and time; one tap saves the full recipe. Classic recipes from TheMealDB show underneath. In Chrome on Android, **Share → Forkful** on any recipe page saves it too. |
@@ -28,13 +29,26 @@ Forkful is an installable web app (PWA) that copies ReciMe's core features. You 
 | Offline & install | A service worker keeps a copy of the app for offline use. It loads fresh files when online, so updates show up right away. It can be installed to the home screen on iOS and Android. |
 | Backup | Export or import all data as JSON. Supports light and dark themes. |
 
+## Import YouTube Shorts and saved videos
+
+**With a video connection**, share a public Short to Forkful on Android, paste its link under **＋ → Paste a link**, or choose **＋ → Analyze video**. A connected YouTube import sends the canonical watch URL as video input to Gemini. Forkful requests two frames per second plus audio across the clip. It can miss quick cuts, labels and spoken measurements. Review the ingredient list, times, temperatures and notes before tapping **Save**. If servings are unknown, Forkful scales by batch.
+
+### Connect once on a trusted device
+
+1. Open **Profile → Video imports → Manage** or [open video settings](https://anickerson0321-tech.github.io/forkful/?video=setup).
+2. As an eligible adult developer, create a separate Gemini-only key in [Google AI Studio](https://aistudio.google.com/apikey). Use a free-tier project with billing disabled to avoid charges. Google may require verification. See [pricing](https://ai.google.dev/gemini-api/docs/pricing) and [terms](https://ai.google.dev/gemini-api/terms).
+3. Paste the key into Forkful. Select **Keep connected on this device** for future Android shares. Otherwise the connection lasts only for this open page. Tap **Connect Gemini**. This checks model access without analyzing a video.
+4. **Disconnect** in video settings to clear the connection. Revoke the key in AI Studio if needed.
+
+Forkful sends the key in a request header only to Google's Gemini API. It never belongs in the repository, a link or a recipe backup. The remember option encrypts the key in IndexedDB using a non-exportable browser key. Scripts on the same web origin can still use this connection. Use a separate restricted key on a trusted device and origin. For a shared service, keep operator credentials on an authenticated server.
+
+**For private or unlisted links and other platforms**, select a clip you can share under **＋ → Analyze video → Choose a video file**. Supported clips include MP4, MOV and WebM. Keep clips within 3 minutes and 300 MB. Clips over 14 MB are compressed locally at playback speed on supported browsers. Keep the app open. If your phone cannot shrink the file, use a smaller clip. An Android share temporarily stages the file in the device’s share cache. Forkful clears that entry when it receives the file. Confirm before upload. No clip goes into saved recipes or backups.
+
+Google can review free-tier inputs and outputs to improve its products. Avoid sensitive clips. Link analysis uses Google's [public YouTube preview](https://ai.google.dev/gemini-api/docs/video-understanding#youtube) and depends on access, availability and quota.
+
+**Without a connection**, Forkful still tries the creator's written description through the regular import path. If it lacks ingredients or steps, choose **Analyze the video**. You can also select **Read the written description only** in the video panel. No video analysis uses public HTML relays.
+
 ## Plan when to start cooking
-
-### Import YouTube Shorts
-
-Copy the video's Share link, then use **＋ → Paste a link** (or **Paste what you copied**). Forkful opens the same video's regular watch page and reads the full creator description, not the shortened preview. When the description contains ingredients and cooking directions, the recipe is saved for review with the original video link. Servings and nutrition are included when the creator states them clearly.
-
-The import helper or your optional import server may be needed because YouTube does not permit direct cross-origin page reads. If the description is missing, incomplete, or only contains a teaser, Forkful won't invent ingredients: open the video's description and copy or scan the written recipe, or use **Find a matching recipe**. This is description import, not automatic analysis of video frames or spoken words.
 
 Open a recipe and tap **Ready by**, or choose it from a recipe’s menu in **Plan**. Choose a serving date and time. Forkful reads recipe timing and instructions on this device and proposes a schedule. For a slow cooker, switch between available Low and High times. It uses the longer end of ranges and selects High if Low would start in the past. Check the preview, especially for overlapping steps. Missing prep defaults to a labeled 15-minute estimate. Use **Adjust times & reminders** to change any duration or add a check.
 
@@ -60,7 +74,7 @@ The app uses ES modules, so it has to be served over HTTP. Opening `index.html` 
 node --test tests/*.test.mjs
 ```
 
-The tests cover ingredient parsing, scaling, unit and temperature conversion, durations and timers, caption parsing, schema.org extraction, aisle sorting, grocery merging and the nutrition estimate.
+The tests cover ingredient parsing, scaling, unit and temperature conversion, durations and timers, caption parsing, schema.org extraction, aisle sorting, grocery merging and the nutrition estimate. Video tests simulate provider responses and verify media requests, output validation, cancellation and handling of missing details.
 
 ## Notes and limits
 
@@ -96,11 +110,12 @@ forkful/
   js/parse.js           pure parsing/formatting (ingredients, units, captions, schema.org, aisles, nutrition)
   js/store.js           state + localStorage persistence
   js/import.js          link import, OCR, image compression
+  js/video*.js          video input, Gemini requests, connection settings and draft review
   js/samples.js         built-in recipes + starter library
   js/kitchen.js         My Kitchen: storage guesses, use-by dates, recipe matching, plan and prep ideas
   js/discover.js        Discover rows (weekly picks) and recipes-by-ingredient lookups
   js/app.js             routing, views, cook mode, timers, sheets
-  sw.js                 offline cache + Android share target (links, text, screenshots)
+  sw.js                 offline cache + Android share target (links, text, screenshots, videos)
   worker/               optional Cloudflare Worker import server
   manifest.webmanifest  PWA manifest (icons, share target, shortcuts)
   tests/                node:test unit tests

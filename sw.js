@@ -1,10 +1,11 @@
 // Offline support and Android share target.
 // App files load from the network when online (so updates show up right away)
 // and fall back to the saved copy when offline.
-const CACHE = 'forkful-v6';
+const CACHE = 'forkful-v7';
 const SHARE_CACHE = 'forkful-share';
 const SHELL = [
   './', './index.html', './css/app.css', './js/app.js', './js/schedule.js', './js/parse.js', './js/store.js', './js/samples.js', './js/import.js', './js/kitchen.js', './js/discover.js',
+  './js/video.js', './js/video-ui.js', './js/video-file.js', './js/video-key.js',
   './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-180.png',
 ];
 
@@ -15,23 +16,39 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== SHARE_CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => /^forkful-v\d+$/.test(k) && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
 
-// Something shared to Forkful from another app (a link, text or a screenshot) arrives as a
-// POST. Stash it, then open the app, which picks it up and imports it.
+// Use a one-time cache entry so concurrent shares cannot swap a link or file.
+// Only the app's own share handler can trigger a connected import automatically.
 async function handleShare(request) {
-  const form = await request.formData();
-  const cache = await caches.open(SHARE_CACHE);
-  const file = form.get('image');
-  if (file && typeof file !== 'string' && file.size) {
-    await cache.put('shared-image', new Response(file, { headers: { 'Content-Type': file.type || 'image/jpeg' } }));
-  }
-  const text = ['url', 'text', 'title'].map((k) => form.get(k)).filter((v) => typeof v === 'string' && v).join(' ');
-  await cache.put('shared-text', new Response(text));
-  return Response.redirect(new URL('./?shared=1#/recipes', self.registration.scope).href, 303);
+  const redirect = (query) => Response.redirect(new URL('./?' + query + '#/recipes', self.registration.scope).href, 303);
+  const origin = request.headers.get('Origin');
+  if (origin && origin !== 'null' && origin !== self.location.origin) return redirect('shareError=source');
+  if (['cross-site', 'same-site'].includes(request.headers.get('Sec-Fetch-Site'))) return redirect('shareError=source');
+  const id = Date.now() + '-' + crypto.randomUUID();
+  try {
+    const form = await request.formData();
+    const cache = await caches.open(SHARE_CACHE);
+    // Clean up abandoned handoffs on the next share.
+    const old = (await cache.keys()).filter((req) => {
+      const stamp = new URL(req.url).pathname.match(/\/shared-(?:image|text|video)-(\d+)-/);
+      return stamp && Date.now() - Number(stamp[1]) > 600000;
+    });
+    await Promise.all(old.map((req) => cache.delete(req)));
+    const kind = form.get('video')?.size ? 'video' : 'image';
+    const file = form.get(kind);
+    if (file?.size > 300000000) return redirect('shareError=size');
+    const text = ['url', 'text', 'title'].map((k) => form.get(k)).filter((v) => typeof v === 'string' && v).join(' ');
+    await cache.put('shared-text-' + id, new Response(text));
+    if (file?.size) {
+      const type = file.type || (kind === 'video' ? 'video/mp4' : 'image/jpeg');
+      await cache.put('shared-' + kind + '-' + id, new Response(file, { headers: { 'Content-Type': type } }));
+    }
+    return redirect('shared=' + id);
+  } catch { return redirect('shareError=storage'); }
 }
 
 self.addEventListener('fetch', (e) => {

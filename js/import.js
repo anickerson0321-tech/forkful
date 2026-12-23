@@ -206,8 +206,8 @@ export async function importFromUrl(input, { useProxy = true, server = '' } = {}
       if (result) return finish(result, url, platform, result.author);
     } catch { /* explain missing recipe instead of falling through to unrelated recommendations */ }
     throw new ImportError(partial.caption
-      ? 'YouTube showed a description, but it did not contain a complete ingredient list and directions. Review the caption or find a matching recipe.'
-      : 'Could not read a complete recipe from this YouTube Short. Open its description and copy or scan the recipe if it is written there.',
+      ? 'The written description is missing ingredients or steps. Analyze the video to check the visuals and audio.'
+      : 'No complete written recipe came through. Try analyzing the video itself.',
     partial);
   }
 
