@@ -31,22 +31,22 @@ Forkful is an installable web app (PWA) that copies ReciMe's core features. You 
 
 ## Import YouTube Shorts and saved videos
 
-**With a video connection**, share a public Short to Forkful on Android, paste its link under **＋ → Paste a link**, or choose **＋ → Analyze video**. A connected YouTube import sends the canonical watch URL as video input to Gemini. Forkful requests two frames per second plus audio across the clip. It can miss quick cuts, labels and spoken measurements. Review the ingredient list, times, temperatures and notes before tapping **Save**. If servings are unknown, Forkful scales by batch.
+**With an existing connection for an eligible developer project**, share a public Short to Forkful on Android, paste its link under **＋ → Paste a link**, or choose **＋ → Analyze video**. A connected YouTube import sends the canonical watch URL as video input to Gemini. Forkful requests two frames per second plus audio across the clip. It can miss quick cuts, labels and spoken measurements. Review the ingredient list, times, temperatures and notes before tapping **Save**. If servings are unknown, Forkful scales by batch.
 
-### Connect once on a trusted device
+### Optional connection for eligible professional/business developers
 
 1. Open **Profile → Video imports → Manage** or [open video settings](https://anickerson0321-tech.github.io/forkful/?video=setup).
-2. As an eligible adult developer, create a separate Gemini-only key in [Google AI Studio](https://aistudio.google.com/apikey). Use a free-tier project with billing disabled to avoid charges. Google may require verification. See [pricing](https://ai.google.dev/gemini-api/docs/pricing) and [terms](https://ai.google.dev/gemini-api/terms).
+2. Google restricts AI Studio to eligible professional/business developers. Personal users should use the local reader below. If eligible, review [pricing](https://ai.google.dev/gemini-api/docs/pricing) and [terms](https://aistudio.google.com/docs/terms#use-restrictions) before using a separate restricted key. Keep billing off.
 3. Paste the key into Forkful. Select **Keep connected on this device** for future Android shares. Otherwise the connection lasts only for this open page. Tap **Connect Gemini**. This checks model access without analyzing a video.
 4. **Disconnect** in video settings to clear the connection. Revoke the key in AI Studio if needed.
 
 Forkful sends the key in a request header only to Google's Gemini API. It never belongs in the repository, a link or a recipe backup. The remember option encrypts the key in IndexedDB using a non-exportable browser key. Scripts on the same web origin can still use this connection. Use a separate restricted key on a trusted device and origin. For a shared service, keep operator credentials on an authenticated server.
 
-**For private or unlisted links and other platforms**, select a clip you can share under **＋ → Analyze video → Choose a video file**. Supported clips include MP4, MOV and WebM. Keep clips within 3 minutes and 300 MB. Clips over 14 MB are compressed locally at playback speed on supported browsers. Keep the app open. If your phone cannot shrink the file, use a smaller clip. An Android share temporarily stages the file in the device’s share cache. Forkful clears that entry when it receives the file. Confirm before upload. No clip goes into saved recipes or backups.
+**Experimental on-device reader for saved clips:** Choose **＋ → Analyze video → Choose a video file**, or share an authorized saved MP4, MOV or WebM from Android Gallery/My Files. Tap **Read clip on this device**. Clips must be at most 90 seconds and 100 MB. The first run requires downloading about 75 MB of pinned Tesseract and Whisper model/runtime files from Forkful’s own static hosting. Use Wi-Fi. Run `python3 scripts/prepare-video-assets.py` before serving a local checkout; GitHub Pages deployment verifies and includes the assets. It samples up to 30 video frames for readable text, transcribes spoken English on device, and creates an editable draft with source evidence. It does not recognize unlabelled visual actions or automatically infer missing amounts, yield or total cooking time. The video and audio are not sent to a cloud inference service. Models are cached separately after first use for offline reading where device storage permits; physical phone performance and storage behavior must be tested.
 
-Google can review free-tier inputs and outputs to improve its products. Avoid sensitive clips. Link analysis uses Google's [public YouTube preview](https://ai.google.dev/gemini-api/docs/video-understanding#youtube) and depends on access, availability and quota.
+**Public video links are different from files.** A link alone does not supply local video bytes. With no developer connection, Forkful tries the creator’s written description. If the verified description explicitly labels an HTTPS recipe page and the complete written recipe’s title matches, Forkful previews that page and preserves the original Short link in the notes. It does not claim to have analyzed the video.
 
-**Without a connection**, Forkful still tries the creator's written description through the regular import path. If it lacks ingredients or steps, choose **Analyze the video**. You can also select **Read the written description only** in the video panel. No video analysis uses public HTML relays.
+Google has eligibility restrictions for its developer service; see [Google’s terms](https://aistudio.google.com/docs/terms#use-restrictions). Do not send sensitive, confidential or personal information through the free service. Personal users should choose the local reader or written imports.
 
 ## Plan when to start cooking
 
@@ -120,3 +120,5 @@ forkful/
   manifest.webmanifest  PWA manifest (icons, share target, shortcuts)
   tests/                node:test unit tests
 ```
+
+Optional local clip browser acceptance: prepare the pinned assets, install Python Playwright/Chromium and ffmpeg, then run `python tests/browser-local-clip.py`. This uses real local OCR and transcription in an isolated mobile-width desktop browser; physical Android remains separate.

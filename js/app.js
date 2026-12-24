@@ -870,7 +870,7 @@ const VIEWS = {
       const items = list.map((e) => {
         const rec = e.recipeId ? S.getRecipe(e.recipeId) : null;
         const title = rec ? rec.title : e.title || 'Removed recipe';
-        const body = `${rec ? thumb(rec, 'mini') : `<div class="thumb mini note-thumb">📝</div>`}<div class="plan-text"><span class="meal-tag ${e.meal}">${e.meal}</span><strong>${esc(title)}</strong>${rec && e.servings ? `<small>${e.servings} ${rec.fromVideo && !rec.servings ? (e.servings === 1 ? 'batch' : 'batches') : 'servings'}</small>` : ''}</div>`;
+        const body = `${rec ? thumb(rec, 'mini') : `<div class="thumb mini note-thumb">📝</div>`}<div class="plan-text"><span class="meal-tag ${e.meal}">${e.meal}</span><strong>${esc(title)}</strong>${rec && e.servings ? `<small>${e.servings} ${(rec.fromVideo || rec.linkedRecipe) && !rec.servings ? (e.servings === 1 ? 'batch' : 'batches') : 'servings'}</small>` : ''}</div>`;
         return `<div class="plan-item">${rec ? `<a href="#/recipe/${rec.id}" class="plan-link">${body}</a>` : `<div class="plan-link">${body}</div>`}
           <button class="icon-btn sm" data-action="plan-item-menu" data-date="${key}" data-id="${e.id}" aria-label="Options">${icon('more')}</button></div>`;
       }).join('');
@@ -957,7 +957,7 @@ const VIEWS = {
         <div class="setting"><div><strong>Appearance</strong></div></div>
         ${seg('theme', [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']])}
         <div class="setting"><div><strong>Keep screen on in Cook Mode</strong><small>So your phone doesn't lock mid-recipe</small></div>${toggle('wakeLock')}</div>
-        <div class="setting"><div><strong>Video imports</strong><small>Analyze YouTube Shorts and video files with Google Gemini.</small></div>
+        <div class="setting"><div><strong>Video imports</strong><small>Read saved clips locally, or manage your optional developer video connection.</small></div>
           <button class="btn soft sm" data-action="video-settings">Manage</button></div>
         <div class="server-box">
           <div class="setting"><div><strong>Your import server ${s.importServer ? '<span class="ok-pill">On</span>' : ''}</strong>
@@ -999,7 +999,7 @@ function notFound() {
 
 function detail(r, { sample }) {
   const key = r.id;
-  const batch = r.fromVideo && !r.servings;
+  const batch = (r.fromVideo || r.linkedRecipe) && !r.servings;
   const baseServ = r.servings || 1;
   const serv = ui.servings[key] ?? baseServ;
   const factor = serv / baseServ;
@@ -1118,8 +1118,9 @@ function editForm(r, isNew) {
         <div class="topbar-title center"><h1 class="sm">${isNew ? (ui.draft ? 'Review recipe' : 'New recipe') : 'Edit recipe'}</h1></div>
         <button class="btn primary sm">Save</button>
       </header>
+      ${r.linkedRecipe && isNew ? `<div class="video-review"><strong>Creator-linked written recipe</strong><p>This is from the creator’s recipe page, not video analysis. Review the recipe before saving.</p>${r.servings ? '' : '<p>Serving count unknown. Leave blank to save one batch.</p>'}</div>` : ''}
       ${r.fromVideo && isNew ? `<div class="video-review">
-        <strong>${icon('play')} Recipe from video</strong>
+        <strong>${icon('play')} ${r.localVideo ? 'Local clip draft (text and speech)' : 'Recipe from video'}</strong>
         <p>Check quantities, times and temperatures before cooking. Quick cuts can hide details.</p>
         ${r.notes ? `<p>${esc(r.notes)}</p>` : ''}
         ${r.servings ? '' : '<p>Serving count unknown. Leave it blank to save one batch.</p>'}
@@ -1164,7 +1165,7 @@ function collectForm(form, base) {
     title: String(fd.get('title')).trim(),
     description: String(fd.get('description') || '').trim(),
     image: String(fd.get('image') || ''),
-    servings: num(fd.get('servings')) || (base.fromVideo ? null : 1),
+    servings: num(fd.get('servings')) || ((base.fromVideo || base.linkedRecipe) ? null : 1),
     prepTime: num(fd.get('prepTime')),
     cookTime: num(fd.get('cookTime')),
     ingredients: lines(fd.get('ingredients')),
@@ -1278,7 +1279,14 @@ function importSheet(mode = 'menu', prefill = {}) {
       status.innerHTML = `<div class="loading"><span class="spinner"></span> ${watch ? 'Checking the written description…' : 'Finding the recipe…'}</div>`;
       try {
         const data = await importFromUrl(watch || target, { useProxy: state.settings.useProxy !== false, server: state.settings.importServer || '' });
-        if (active(id)) finishImport(data);
+        if (active(id)) {
+          if (data.linkedRecipe) {
+            ui.draft = { ...S.emptyRecipe(), ...data };
+            ui.detailTab = 'ingredients';
+            s.close();
+            go('#/edit/new');
+          } else finishImport(data);
+        }
       } catch (err) {
         if (!active(id)) return;
         btn.disabled = false;

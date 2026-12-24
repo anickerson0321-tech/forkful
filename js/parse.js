@@ -811,6 +811,44 @@ export function parseYouTubeCaption(caption, title = '') {
   return { ...parsed, complete };
 }
 
+// Only links that the verified video description explicitly labels as a recipe.
+// Never follow profile, shortener, shop, social, or local/private-address links.
+export function creatorRecipeLinks(caption) {
+  const urls = [];
+  const lines = String(caption || '').split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!/\b(?:full recipe|recipe link|written recipe|recipe here)\b|\brecipe\s*:/i.test(line)) continue;
+    if (/\b(?:cookbook|affiliate|sponsor|buy|purchase|shop|profile|bio)\b/i.test(line)) continue;
+    const text = line + ' ' + (/^\s*https:\/\//i.test(lines[i + 1] || '') ? lines[i + 1] : '');
+    for (const raw of text.match(/https:\/\/[^\s<>"']+/gi) || []) {
+      try {
+        const u = new URL(raw.replace(/[.,;!?\)\]}]+$/, ''));
+        if (u.username || u.password || u.port || u.search || !isLikelyRecipeUrl(u.href)) continue;
+        if (!/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/i.test(u.hostname) ||
+            /\.(?:local|internal|test|localhost|example)$/i.test(u.hostname)) continue;
+        if (/^(?:www\.)?(?:bit\.ly|tinyurl\.com|linktr\.ee|beacons\.ai|amzn\.to|t\.co|campsite\.bio)$/i.test(u.hostname)) continue;
+        if (/\/(?:shop|store|product[s]?|profile|user[s]?|account|login|signup)(?:\/|$)/i.test(u.pathname)) continue;
+        // A deep link, not just a domain. Ignore anchors; cap external requests.
+        if (u.pathname === '/') continue;
+        u.hash = '';
+        if (!urls.includes(u.href)) urls.push(u.href);
+        if (urls.length === 2) return urls;
+      } catch { /* malformed link */ }
+    }
+  }
+  return urls;
+}
+
+export function sameRecipeTitle(videoTitle, recipeTitle) {
+  const words = (value) => new Set(String(value || '').toLowerCase()
+    .replace(/\([^)]*\)/g, '').replace(/[^a-z0-9]+/g, ' ').split(/\s+/)
+    .filter((w) => w.length > 2 && !/^(?:the|and|with|recipe|easy|quick|best|homemade|shorts|viral|delicious|high|protein)$/.test(w)));
+  const video = words(videoTitle), recipe = words(recipeTitle);
+  const overlap = [...video].filter((w) => recipe.has(w)).length;
+  return overlap >= 2 && overlap / video.size >= 0.75 && overlap / recipe.size >= 0.75;
+}
+
 export function parseYouTubePage(html, id) {
   html = String(html || '');
   const player = youtubeObject(html, 'videoDetails');
@@ -826,7 +864,7 @@ export function parseYouTubePage(html, id) {
   const candidates = [player?.shortDescription, youtubeText(secondary?.attributedDescription),
     youtubeText(secondary?.description), youtubeText(panel?.attributedDescriptionBodyText)]
     .filter((x) => typeof x === 'string' && x.trim()).sort((a, b) => b.length - a.length);
-  let partial = { title, author, caption: candidates[0] || '', image: 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg' };
+  let partial = { title, author, caption: candidates[0] || '', recipeLinks: [...new Set(candidates.flatMap(creatorRecipeLinks))].slice(0, 2), image: 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg' };
   for (const caption of candidates) {
     const parsed = parseYouTubeCaption(caption, title);
     if (parsed.complete) return { ...partial, ...parsed, caption };

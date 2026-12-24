@@ -35,12 +35,18 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Prepare verified on-device video assets
+        run: python3 scripts/prepare-video-assets.py
       - name: Configure Pages
         uses: actions/configure-pages@v5
+      - name: Assemble public application
+        run: |
+          mkdir -p _site
+          cp -r index.html manifest.webmanifest sw.js css js icons worker assets _site/
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: "."
+          path: "_site"
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

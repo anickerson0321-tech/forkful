@@ -1,11 +1,12 @@
 // Offline support and Android share target.
 // App files load from the network when online (so updates show up right away)
 // and fall back to the saved copy when offline.
-const CACHE = 'forkful-v7';
+const CACHE = 'forkful-v8';
+const VIDEO_CACHE = 'forkful-video-assets-v1';
 const SHARE_CACHE = 'forkful-share';
 const SHELL = [
   './', './index.html', './css/app.css', './js/app.js', './js/schedule.js', './js/parse.js', './js/store.js', './js/samples.js', './js/import.js', './js/kitchen.js', './js/discover.js',
-  './js/video.js', './js/video-ui.js', './js/video-file.js', './js/video-key.js',
+  './js/video.js', './js/video-ui.js', './js/video-file.js', './js/video-key.js', './js/video-local.js', './js/video-local-evidence.js', './js/video-local-speech.js',
   './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-180.png',
 ];
 
@@ -16,7 +17,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => /^forkful-v\d+$/.test(k) && k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => (/^forkful-v\d+$/.test(k) && k !== CACHE) || (/^forkful-video-assets-v\d+$/.test(k) && k !== VIDEO_CACHE)).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -59,6 +60,21 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   if (e.request.method !== 'GET') return;
+  // Versioned public inference assets are downloaded on demand (not at app install).
+  // Cache only immutable full asset responses, never selected media or user data.
+  if (url.pathname.startsWith(new URL('./assets/video-v1/', self.registration.scope).pathname)) {
+    e.respondWith((async () => {
+      const cache = await caches.open(VIDEO_CACHE);
+      const cached = await cache.match(e.request);
+      if (cached) return cached;
+      const result = await fetch(e.request);
+      if (result.ok && result.status === 200) {
+        try { await cache.put(e.request, result.clone()); } catch { /* storage may be full */ }
+      }
+      return result;
+    })());
+    return;
+  }
   const key = e.request.mode === 'navigate' ? './index.html' : e.request;
   e.respondWith(
     fetch(e.request)

@@ -3,7 +3,7 @@ import {
   extractRecipeFromHtml, parseRecipeText, platformFromUrl, hostFromUrl, cleanSocialCaption,
   recipeFromMealDb, guessDishFromUrl, textFromEmbedHtml, looksLikeLoginWall,
   instagramShortcode, parseInstagramEmbed, describePage, parseMarkdownRecipe, parseSearchResults,
-  youtubeVideoId, parseYouTubePage,
+  youtubeVideoId, parseYouTubePage, sameRecipeTitle,
 } from './parse.js';
 
 // Most sites don't send CORS headers, so a static app needs a relay to read their HTML.
@@ -189,11 +189,13 @@ export async function importFromUrl(input, { useProxy = true, server = '' } = {}
     const watch = 'https://www.youtube.com/watch?v=' + id;
     partial = { ...partial, image: 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg' };
     let result;
+    const creatorLinks = new Set();
     try {
       await fetchPage(watch, ctx, 'YouTube full description', {
         accept: (html) => {
           const found = parseYouTubePage(html, id);
           if (!found) return false;
+          for (const url of found.recipeLinks || []) creatorLinks.add(url);
           if (found.title || (found.caption?.length || 0) > (partial.caption?.length || 0)) {
             partial = { ...partial, title: found.title || partial.title, query: found.title || partial.query,
               caption: (found.caption?.length || 0) > (partial.caption?.length || 0) ? found.caption : partial.caption };
@@ -205,6 +207,24 @@ export async function importFromUrl(input, { useProxy = true, server = '' } = {}
       });
       if (result) return finish(result, url, platform, result.author);
     } catch { /* explain missing recipe instead of falling through to unrelated recommendations */ }
+    // A direct, explicitly labeled recipe-page link from the verified description
+    // can be previewed without video inference, but only if its title agrees.
+    for (const linked of [...creatorLinks].slice(0, 2)) {
+      try {
+        const acceptsRecipe = (html) => {
+          const r = extractRecipeFromHtml(html, linked);
+          return ['schema', 'markup'].includes(r.method) && r.ingredients?.length >= 2 &&
+            r.instructions?.length > 0 && sameRecipeTitle(partial.title, r.title);
+        };
+        const html = await fetchPage(linked, ctx, 'Creator’s linked written recipe', { accept: acceptsRecipe });
+        const recipe = extractRecipeFromHtml(html, linked);
+        return {
+          ...finish(recipe, linked, 'web'),
+          linkedRecipe: true,
+          notes: [recipe.notes, 'Written recipe linked in the creator’s video description. Video was not analyzed.', 'Original Short: ' + url].filter(Boolean).join('\n'),
+        };
+      } catch { /* not a matching complete written recipe; preserve original fallback */ }
+    }
     throw new ImportError(partial.caption
       ? 'The written description is missing ingredients or steps. Analyze the video to check the visuals and audio.'
       : 'No complete written recipe came through. Try analyzing the video itself.',

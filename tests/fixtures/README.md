@@ -1,0 +1,1 @@
+Synthetic, non-personal clip: on-screen “1 cup rice”; narration says “Stir in two teaspoons of paprika. Bake for twelve minutes. Add salt to taste.” It never supplies a yield or salt quantity. The optional browser test creates WebM, silent and 110-second loop variants from this clip using ffmpeg. Used only for local QA, not published user recipes.
