@@ -1,5 +1,6 @@
-import { videoLink, checkVideoKey, analyzeVideo, MAX_INLINE } from './video.js';
-import { prepareVideo, VIDEO_TYPES, fileType, MAX_FILE } from './video-file.js';
+import { videoLink, checkVideoKey, analyzeVideo } from './video.js';
+import { VIDEO_TYPES } from './video-file.js';
+import { analyzeLocalClip } from './video-local.js';
 import { videoKey, setVideoKey, forgetVideoKey } from './video-key.js';
 
 // Shared by the Add menu, a failed description import, Android shares and Profile.
@@ -15,7 +16,7 @@ export async function videoPanel({ sheet, icon, esc, signal, back, readDescripti
     ${settings ? '' : `<button type="button" class="link-btn back-link" id="videoBack">${icon('back')} Back</button>`}
     <h2 class="sheet-title">${settings ? 'Video imports' : 'Analyze video'}</h2>
     <form id="videoForm" class="stack video-form">
-      <p>Forkful uses the visuals and audio to build a recipe you can edit.</p>
+      <p>Choose a saved clip to read on-screen text and speech without a key, or use the written-description import for links.</p>
       <fieldset class="stack">
         <div class="stack" ${settings ? 'hidden' : ''}>
           <div class="stack" id="videoLinkRow">
@@ -32,14 +33,15 @@ export async function videoPanel({ sheet, icon, esc, signal, back, readDescripti
           </div>
           <p class="video-hint" id="videoHint"></p>
         </div>
-        <div class="video-connection stack">
+        <div class="stack" id="localVideoPanel" hidden><p class="video-hint">Experimental local reader: up to 90 seconds and 100 MB. First use downloads roughly 75 MB of models; Wi-Fi recommended. Video stays on this device. Unlabelled visual actions may be missed.</p><button type="button" class="btn primary full" id="localVideoGo">Read clip on this device</button></div>
+        <div class="video-connection stack" id="cloudVideoPanel">
           <div id="videoConnected" class="video-selected">
             ${icon('sparkle')}<span>Gemini connected</span>
             <button type="button" id="forgetVideo" class="link-btn">Disconnect</button>
           </div>
           <div id="videoSetup" class="stack">
-            <strong>Connect Google Gemini</strong>
-            <p>Get a dedicated key in <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>. Choose a free-tier project with billing off to avoid charges.</p>
+            <strong>Optional developer connection</strong>
+            <p>Optional developer connection only. Read <a href="https://aistudio.google.com/docs/terms#use-restrictions" target="_blank" rel="noopener noreferrer">Google’s eligibility and privacy terms</a> before using a key. Personal users can use the local file reader instead. Keep billing off.</p>
             <label class="field"><span>Gemini API key</span>
               <input id="videoKey" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="512" placeholder="Paste your key here">
             </label>
@@ -47,12 +49,12 @@ export async function videoPanel({ sheet, icon, esc, signal, back, readDescripti
             <p class="video-hint">Check this for automatic imports from the Android share menu.</p>
             <details>
               <summary>Setup & privacy</summary>
-              <p>In AI Studio, choose Create API key and select or create a project. Use a Gemini-only key. Google may require project verification. A new key can take a minute to work.</p>
+              <p>Only eligible adult professional or business developers should connect a Gemini-only key. Do not send sensitive, confidential or personal information on the free tier.</p>
               <p>For adult developers. Use a trusted device. If you keep the key here, Forkful stores it encrypted in this browser, outside recipe backups. Scripts on this site can still use it. Otherwise it lasts until this page closes or reloads.</p>
               <p>Google may use free-tier inputs and responses to improve its products. Avoid sensitive clips. Paid projects may incur charges. <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Google terms</a></p>
             </details>
           </div>
-          <p class="video-hint">Google analyzes imported YouTube links automatically and files only when you tap Analyze. Free-tier clips may be reviewed.</p>
+          <p class="video-hint">Connected public YouTube links go to Google. Google’s developer terms limit eligibility; personal users should use written import or the local clip reader. Free-tier submissions may be reviewed.</p>
         </div>
       </fieldset>
       <div id="videoStatus" role="status" aria-live="polite"></div>
@@ -72,17 +74,19 @@ export async function videoPanel({ sheet, icon, esc, signal, back, readDescripti
   function refresh() {
     get('#videoConnected').hidden = !key;
     get('#videoSetup').hidden = !!key;
-    secret.required = !key;
+    secret.required = !key && !file;
+    get('#localVideoPanel').hidden=!!settings || !file;
+    get('#cloudVideoPanel').hidden=!!file && !settings;
     get('#videoLinkRow').hidden = !!file;
     get('#pickVideo').hidden = !!file;
     get('#selectedVideo').hidden = !file;
     if (file) get('#selectedVideo span').textContent = file.name + ' · ' + (file.size / 1e6).toFixed(1) + ' MB';
     get('#videoHint').textContent = file
-      ? (file.size > MAX_INLINE ? 'Keep Forkful open as it shrinks the clip on this device. This takes about as long as the video.' : 'The clip will be sent with its original audio.')
-      : 'For other apps, choose an MP4, MOV or WebM clip. Up to 3 minutes and 300 MB.';
+      ? 'The local reader uses sampled text and spoken English; keep Forkful open.'
+      : 'For saved clips, choose an MP4, MOV or WebM up to 90 seconds and 100 MB.';
     description.hidden = settings || !!file || !videoLink(input.value) || !!job;
     get('fieldset').disabled = !!job;
-    submit.hidden = !!job;
+    submit.hidden = !!job || (!!file && !settings);
     submit.textContent = settings ? (key ? 'Done' : 'Connect Gemini') : key ? 'Analyze video' : 'Connect & analyze';
     stop.hidden = !job;
   }
@@ -121,13 +125,30 @@ export async function videoPanel({ sheet, icon, esc, signal, back, readDescripti
     } catch { error('Couldn’t clear browser storage. Clear this site’s video connection in your browser.'); }
   };
 
+  get('#localVideoGo').onclick = async () => {
+    if (!file || job || signal.aborted) return;
+    job = new AbortController();
+    const task = job.signal;
+    refresh();
+    try {
+      const data=await analyzeLocalClip(file,task,progress);
+      task.throwIfAborted();
+      review(data);
+    } catch(err) {
+      if (!task.aborted) error(err.message || 'Could not read this clip locally.');
+      else status.textContent='Canceled. No recipe was saved.';
+    } finally {
+      job=null;
+      if (!signal.aborted) refresh();
+    }
+  };
+
   form.onsubmit = async (event) => {
     event.preventDefault();
-    if (job || signal.aborted) return;
+    if (job || signal.aborted || (file && !settings)) return;
     if (settings && key) return sheet.close();
     const link = videoLink(input.value);
     if (!settings && !file && !link) return error('Paste a public YouTube link or choose a video file.');
-    if (file && (!file.size || !fileType(file) || file.size > MAX_FILE)) return error('Choose an MP4, MOV or WebM clip up to 300 MB.');
     job = new AbortController();
     const task = job.signal;
     refresh();
@@ -148,14 +169,9 @@ export async function videoPanel({ sheet, icon, esc, signal, back, readDescripti
           return;
         }
       }
-      let clip;
-      if (file) {
-        progress('Preparing your clip…');
-        clip = await prepareVideo(file, task, (percent) => progress('Shrinking video on this device… ' + percent + '%'));
-      }
       task.throwIfAborted();
-      progress('Analyzing video and audio…');
-      const data = await analyzeVideo({ link, file: clip, key, signal: task });
+      progress('Analyzing public YouTube video and audio…');
+      const data = await analyzeVideo({ link, key, signal: task });
       task.throwIfAborted();
       review(data);
     } catch (err) {

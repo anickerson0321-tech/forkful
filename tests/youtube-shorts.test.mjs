@@ -86,3 +86,66 @@ test('honors disabled relays and leaves partial captions for review instead of s
     assert.deepEqual(calls, [watch]);
   } finally { globalThis.fetch = original; }
 });
+
+const creatorPage = 'https://www.chefadora.com/recipe/baked-chicken-shells';
+const creatorTitle = 'Baked Chicken Shells';
+const shortTeaser = (caption) => html({videoDetails: {videoId:id, title:creatorTitle, shortDescription:caption}});
+const written = (name = creatorTitle, instructions = ['Mix the shells and chicken.','Bake 25 minutes.']) => '<html><script type="application/ld+json">' + JSON.stringify({
+  '@context':'https://schema.org','@type':'Recipe',name,
+  recipeYield:'4 servings', recipeIngredient:['8 oz shells','1 lb chicken'],
+  recipeInstructions:instructions, author:{name:'Recipe creator'},
+}) + '</script></html>';
+
+test('previews a complete title-matched written recipe explicitly linked from the creator', async () => {
+  const original = globalThis.fetch, calls = [];
+  globalThis.fetch = async (raw) => {
+    const url = String(raw); calls.push(url);
+    if (url === watch) return new Response(shortTeaser('Full recipe: '+creatorPage));
+    if (url === creatorPage) return new Response(written());
+    throw new Error('unexpected URL: '+url);
+  };
+  try {
+    const r = await importFromUrl(short,{useProxy:false});
+    assert.equal(r.title,creatorTitle);
+    assert.equal(r.source.url,creatorPage);
+    assert.equal(r.source.name,'Recipe creator');
+    assert.equal(r.servings,4);
+    assert.equal(r.linkedRecipe,true);
+    assert.equal(r.fromVideo,undefined);
+    assert.match(r.notes,/Video was not analyzed/);
+    assert.match(r.notes,/youtube\.com\/shorts/);
+    assert.deepEqual(calls,[watch,creatorPage]);
+  } finally {globalThis.fetch=original}
+});
+
+test('rejects unrelated recipe, missing steps and promotions; no speculative searches', async () => {
+  const original = globalThis.fetch;
+  for (const [caption,page,expected] of [
+    ['Full recipe: '+creatorPage,written('Chocolate Chip Cookies'),[watch,creatorPage]],
+    ['Full recipe: '+creatorPage,written(creatorTitle,[]),[watch,creatorPage]],
+    ['Buy my cookbook for the full recipe: https://www.chefadora.com/shop/item',written(),[watch]],
+    ['Full recipe: https://127.0.0.1/private',written(),[watch]],
+    ['Full recipe: https://youtube.com/shorts/ABCDEFGHIJK',written(),[watch]],
+    ['Full recipe: https://bit.ly/example',written(),[watch]],
+    ['Full recipe: https://www.chefadora.com/recipe/abc?token=private',written(),[watch]],
+    ['Follow me at '+creatorPage,written(),[watch]],
+  ]) {
+    const calls=[];
+    globalThis.fetch=async (url)=>{calls.push(String(url));return new Response(String(url)===watch?shortTeaser(caption):page)};
+    try {
+      await assert.rejects(importFromUrl(short,{useProxy:false}),ImportError);
+      assert.deepEqual(calls,expected,caption);
+    } finally {globalThis.fetch=original}
+  }
+});
+
+test('a complete description wins over linked recipe pages',async()=>{
+  const original=globalThis.fetch, calls=[];
+  globalThis.fetch=async (url)=>{calls.push(String(url));return new Response(shortTeaser(caption+'\nFull recipe: '+creatorPage));};
+  try{
+    const r=await importFromUrl(short,{useProxy:false});
+    assert.equal(r.source.url,short);
+    assert.equal(r.linkedRecipe,undefined);
+    assert.deepEqual(calls,[watch]);
+  } finally {globalThis.fetch=original}
+});

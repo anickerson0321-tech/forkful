@@ -165,7 +165,7 @@ export function planMove(fromDate, entryId, toDate) {
 // ---------- Groceries ----------
 
 export function addRecipeToGroceries(recipe, servings, lineIndexes = null) {
-  const base = recipe.servings || (recipe.fromVideo ? 1 : null);
+  const base = recipe.servings || ((recipe.fromVideo || recipe.linkedRecipe) ? 1 : null);
   const factor = servings && base ? servings / base : 1;
   let list = state.groceries;
   let added = 0;
