@@ -745,3 +745,5 @@ body.hide-tabbar .timer-tray { bottom: calc(16px + var(--safe-b)); }
 .ready-edit { margin-bottom:14px; }
 .ready-edit summary { color:var(--accent); font-weight:700; cursor:pointer; padding:8px 0; }
 .ready-form .seg button { margin:0; padding-inline:5px; }
+
+.video-checks{margin:6px 0 8px;padding-left:1.3rem;line-height:1.5;font-size:.91rem}.video-checks li+li{margin-top:5px}.video-review details summary{cursor:pointer;font-weight:600;margin:6px 0}

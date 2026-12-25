@@ -2,7 +2,7 @@ import { recipeTiming, timeline, dueEvent, calendar } from './schedule.js';
 import * as P from './parse.js';
 import * as S from './store.js';
 import { videoLink } from './video.js';
-import { videoKey, forgetVideoKey } from './video-key.js';
+import { forgetVideoKey } from './video-key.js';
 import { videoPanel } from './video-ui.js';
 import { SAMPLE_RECIPES, DISCOVER_CATEGORIES } from './samples.js';
 import * as K from './kitchen.js';
@@ -735,7 +735,7 @@ const VIEWS = {
         <div class="hscroll drow-items">${rowCards(row)}</div>
       </section>`).join('')}
       <div class="promo">
-        <div><h3>Save recipes from anywhere</h3><p>Share a Reel, TikTok, YouTube video or blog post to Forkful and we'll pull out the ingredients and steps for you.</p></div>
+        <div><h3>Save recipes from anywhere</h3><p>Share a recipe link and Forkful checks its written recipe. For a saved video clip, the on-device reader can extract readable text and speech.</p></div>
         <button class="btn primary sm" data-action="import">${icon('link')} Import</button>
       </div>
       ${samples}`;
@@ -1122,7 +1122,8 @@ function editForm(r, isNew) {
       ${r.fromVideo && isNew ? `<div class="video-review">
         <strong>${icon('play')} ${r.localVideo ? 'Local clip draft (text and speech)' : 'Recipe from video'}</strong>
         <p>Check quantities, times and temperatures before cooking. Quick cuts can hide details.</p>
-        ${r.notes ? `<p>${esc(r.notes)}</p>` : ''}
+        ${r.localVideo && Array.isArray(r.localVideoChecks) && r.localVideoChecks.length ? `<strong>Check these details before saving</strong><ul class="video-checks">${r.localVideoChecks.map(check=>`<li>${esc(check)}</li>`).join('')}</ul>` : ''}
+        ${r.notes ? (r.localVideo ? `<details><summary>Show source evidence</summary><p>${esc(r.notes)}</p></details>` : `<p>${esc(r.notes)}</p>`) : ''}
         ${r.servings ? '' : '<p>Serving count unknown. Leave it blank to save one batch.</p>'}
       </div>` : ''}
       <div class="photo-edit">
@@ -1195,7 +1196,7 @@ function importSheet(mode = 'menu', prefill = {}) {
       <p class="muted small center paste-hint">Works with a copied link or a copied caption.</p>` : ''}
       <div class="import-options">
         <button class="import-opt" data-mode="link"><span class="io-ic">${icon('link')}</span><span><strong>Paste a link</strong><small>YouTube Shorts, TikTok, Facebook, Instagram or recipe sites</small></span>${icon('fwd')}</button>
-        <button class="import-opt" data-mode="video"><span class="io-ic">${icon('play')}</span><span><strong>Analyze video</strong><small>YouTube links or saved clips, even without captions</small></span>${icon('fwd')}</button>
+        <button class="import-opt" data-mode="video"><span class="io-ic">${icon('play')}</span><span><strong>Analyze video</strong><small>Saved clips: read on-screen text and speech privately</small></span>${icon('fwd')}</button>
         <button class="import-opt" data-mode="search"><span class="io-ic">${icon('search')}</span><span><strong>Search recipes</strong><small>Recipes from cooking websites, saved in one tap</small></span>${icon('fwd')}</button>
         <button class="import-opt" data-mode="scan"><span class="io-ic">${icon('camera')}</span><span><strong>Scan a screenshot or photo</strong><small>Best for Instagram & Facebook: screenshot the caption</small></span>${icon('fwd')}</button>
         <button class="import-opt" data-mode="text"><span class="io-ic">${icon('text')}</span><span><strong>Paste text</strong><small>A caption, a message from a friend, your notes</small></span>${icon('fwd')}</button>
@@ -1231,7 +1232,7 @@ function importSheet(mode = 'menu', prefill = {}) {
     videoSession = new AbortController();
     videoPanel({
       sheet: s, icon, esc, signal: videoSession.signal, back: menu, ...options,
-      readDescription: (url) => link(url, true, true),
+      readDescription: (url) => link(url, true),
       review: (data) => {
         ui.draft = { ...S.emptyRecipe(), ...data };
         ui.detailTab = 'ingredients';
@@ -1241,7 +1242,7 @@ function importSheet(mode = 'menu', prefill = {}) {
     });
   };
 
-  const link = (value = '', autostart = false, descriptionOnly = false) => {
+  const link = (value = '', autostart = false) => {
     videoSession?.abort();
     s.set(`${backBtn}
       <h2 class="sheet-title">Import from a link</h2>
@@ -1249,8 +1250,8 @@ function importSheet(mode = 'menu', prefill = {}) {
         <div class="paste-row"><input id="linkInput" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste a YouTube Short or recipe link" value="${esc(value)}" required>
         ${navigator.clipboard?.readText ? `<button type="button" class="btn ghost sm" id="pasteBtn">Paste</button>` : ''}</div>
         <div class="platforms"><span>YouTube Shorts</span><span>TikTok</span><span>Facebook</span><span>Instagram</span><span>Pinterest</span><span>Blogs & sites</span></div>
-        <p class="video-hint">${descriptionOnly ? 'Reading the creator’s written description only.' : 'Connected to Gemini? Forkful will analyze the video for YouTube links. Otherwise it checks the description.'}</p>
-        <button type="button" class="link-btn" id="openVideo">${icon('play')} Analyze video or upload a clip</button>
+        <p class="video-hint">For YouTube links, Forkful checks the creator’s description and linked recipe first. Nothing is sent to Gemini automatically.</p>
+        <button type="button" class="link-btn" id="openVideo">${icon('play')} Read a saved video clip</button>
         <div id="linkStatus"></div>
         <button class="btn primary full" id="linkGo">${icon('sparkle')} Import recipe</button>
       </form>`);
@@ -1271,10 +1272,6 @@ function importSheet(mode = 'menu', prefill = {}) {
       const id = ++attempt;
       const target = input.value;
       const watch = videoLink(target);
-      if (watch && !descriptionOnly && await videoKey()) {
-        if (active(id)) video({ url: watch, auto: true });
-        return;
-      }
       if (!active(id)) return;
       status.innerHTML = `<div class="loading"><span class="spinner"></span> ${watch ? 'Checking the written description…' : 'Finding the recipe…'}</div>`;
       try {
@@ -1295,7 +1292,8 @@ function importSheet(mode = 'menu', prefill = {}) {
         const log = partial.log || [];
         status.innerHTML = `<div class="error">${esc(err.message || 'Import failed')}</div>
           <div class="stack">
-            ${social || partial.source?.platform === 'tiktok' ? `<button type="button" class="btn primary full" id="toVideo">${icon('play')} ${watch ? 'Analyze the video' : 'Choose a video file'}</button>` : ''}
+            ${social || partial.source?.platform === 'tiktok' ? `<button type="button" class="btn primary full" id="toVideo">${icon('play')} Choose a saved video file</button>` : ''}
+            ${watch ? '<p class="muted small">YouTube shared a link, not the actual video file. Choose a clip you have access to for private, on-device text and speech reading.</p><button type="button" class="btn ghost full" id="toCloud">Optional Gemini analysis (developer)</button>' : ''}
             ${partial.caption ? `<button type="button" class="btn soft full" id="toCaption">${icon('text')} Use the caption we found</button>` : ''}
             ${social ? `<button type="button" class="btn soft full" id="toScan">${icon('camera')} Scan a screenshot of the caption</button>
             <p class="muted small">Open the post or Short, expand its description, then copy the recipe or scan a screenshot of the written instructions.</p>` : ''}
@@ -1308,6 +1306,7 @@ function importSheet(mode = 'menu', prefill = {}) {
         const origin = partial.source?.url || input.value;
         const extra = { source: partial.source, image: partial.image || '' };
         s.el.querySelector('#toVideo')?.addEventListener('click', () => video({ url: watch }));
+        s.el.querySelector('#toCloud')?.addEventListener('click', () => video({ url: watch, cloud: true }));
         s.el.querySelector('#toSearch').onclick = () => search(partial.query || partial.title || '', origin);
         s.el.querySelector('#toText')?.addEventListener('click', () => text('', extra));
         s.el.querySelector('#toCaption')?.addEventListener('click', () => text(partial.caption, extra));
@@ -1318,7 +1317,7 @@ function importSheet(mode = 'menu', prefill = {}) {
         });
       }
     };
-    input.oninput = () => { attempt++; descriptionOnly = false; btn.disabled = false; btn.hidden = false; status.textContent = ''; };
+    input.oninput = () => { attempt++; btn.disabled = false; btn.hidden = false; status.textContent = ''; };
     if (!value) setTimeout(() => input.focus(), 250);
     else if (autostart) s.el.querySelector('#linkForm').requestSubmit();
   };
@@ -2531,7 +2530,7 @@ async function handleShareTarget() {
   }
   if (!shared) { toast('Nothing came through from that share — try again'); return; }
   const url = videoLink(shared) || shared.match(/https?:\/\/\S+/)?.[0];
-  // A normal URL can be opened by any website. Require a tap before using a key.
+  // A normal URL can be opened by any website. Shares only auto-start written import.
   if (url) importSheet('link', { url, autostart: !!id || !videoLink(url) });
   else importSheet('text', { text: shared });
 }

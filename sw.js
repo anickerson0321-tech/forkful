@@ -1,7 +1,7 @@
 // Offline support and Android share target.
 // App files load from the network when online (so updates show up right away)
 // and fall back to the saved copy when offline.
-const CACHE = 'forkful-v8';
+const CACHE = 'forkful-v9';
 const VIDEO_CACHE = 'forkful-video-assets-v1';
 const SHARE_CACHE = 'forkful-share';
 const SHELL = [
@@ -23,7 +23,7 @@ self.addEventListener('activate', (e) => {
 });
 
 // Use a one-time cache entry so concurrent shares cannot swap a link or file.
-// Only the app's own share handler can trigger a connected import automatically.
+// Shared links only auto-start written import; selecting a cloud service is explicit.
 async function handleShare(request) {
   const redirect = (query) => Response.redirect(new URL('./?' + query + '#/recipes', self.registration.scope).href, 303);
   const origin = request.headers.get('Origin');

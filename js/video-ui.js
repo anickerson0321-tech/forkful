@@ -6,10 +6,12 @@ import { videoKey, setVideoKey, forgetVideoKey } from './video-key.js';
 // Shared by the Add menu, a failed description import, Android shares and Profile.
 // No video, URL or key is sent on file selection or when opening settings.
 export async function videoPanel({ sheet, icon, esc, signal, back, readDescription, review,
-  url = '', file = null, auto = false, settings = false }) {
-  let key = await videoKey();
+  url = '', file = null, cloud = false, settings = false }) {
+  // Local clip reading does not need to load the remembered developer key.
+  let key = settings || cloud ? await videoKey() : '';
   if (signal.aborted) return;
   let job;
+  let showCloud = settings || cloud;
   const root = sheet.el;
   const get = (selector) => root.querySelector(selector);
   sheet.set(`
@@ -46,7 +48,7 @@ export async function videoPanel({ sheet, icon, esc, signal, back, readDescripti
               <input id="videoKey" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="512" placeholder="Paste your key here">
             </label>
             <label class="remember-key"><input type="checkbox" id="rememberVideo"> Keep connected on this device</label>
-            <p class="video-hint">Check this for automatic imports from the Android share menu.</p>
+            <p class="video-hint">Remembering a key makes an optional, explicit analysis easier. Ordinary shares always check the written recipe first.</p>
             <details>
               <summary>Setup & privacy</summary>
               <p>Only eligible adult professional or business developers should connect a Gemini-only key. Do not send sensitive, confidential or personal information on the free tier.</p>
@@ -54,13 +56,14 @@ export async function videoPanel({ sheet, icon, esc, signal, back, readDescripti
               <p>Google may use free-tier inputs and responses to improve its products. Avoid sensitive clips. Paid projects may incur charges. <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Google terms</a></p>
             </details>
           </div>
-          <p class="video-hint">Connected public YouTube links go to Google. Google’s developer terms limit eligibility; personal users should use written import or the local clip reader. Free-tier submissions may be reviewed.</p>
+          <p class="video-hint">Only an explicit Gemini analysis sends the public YouTube link to Google. Google’s developer terms limit eligibility; personal users should use written import or the local clip reader. Free-tier submissions may be reviewed.</p>
         </div>
       </fieldset>
       <div id="videoStatus" role="status" aria-live="polite"></div>
       <button type="submit" class="btn primary full" id="videoGo"></button>
       <button type="button" class="btn soft full" id="stopVideo" hidden>Cancel</button>
-      <button type="button" class="btn ghost full" id="descriptionOnly" hidden>Read the written description only</button>
+      <button type="button" class="btn soft full" id="descriptionOnly" hidden>Check the written recipe</button>
+      <button type="button" class="btn ghost full" id="openCloud" hidden>Optional Gemini analysis (developer)</button>
     </form>`);
   root.parentElement.scrollTop = 0;
   const form = get('#videoForm');
@@ -74,9 +77,9 @@ export async function videoPanel({ sheet, icon, esc, signal, back, readDescripti
   function refresh() {
     get('#videoConnected').hidden = !key;
     get('#videoSetup').hidden = !!key;
-    secret.required = !key && !file;
+    secret.required = showCloud && !key && !file;
     get('#localVideoPanel').hidden=!!settings || !file;
-    get('#cloudVideoPanel').hidden=!!file && !settings;
+    get('#cloudVideoPanel').hidden = !showCloud || (!!file && !settings);
     get('#videoLinkRow').hidden = !!file;
     get('#pickVideo').hidden = !!file;
     get('#selectedVideo').hidden = !file;
@@ -86,8 +89,9 @@ export async function videoPanel({ sheet, icon, esc, signal, back, readDescripti
       : 'For saved clips, choose an MP4, MOV or WebM up to 90 seconds and 100 MB.';
     description.hidden = settings || !!file || !videoLink(input.value) || !!job;
     get('fieldset').disabled = !!job;
-    submit.hidden = !!job || (!!file && !settings);
-    submit.textContent = settings ? (key ? 'Done' : 'Connect Gemini') : key ? 'Analyze video' : 'Connect & analyze';
+    get('#openCloud').hidden = settings || !!file || !videoLink(input.value) || showCloud || !!job;
+    submit.hidden = !!job || !showCloud || (!!file && !settings);
+    submit.textContent = settings ? (key ? 'Done' : 'Connect Gemini') : key ? 'Analyze with Gemini' : 'Connect & analyze with Gemini';
     stop.hidden = !job;
   }
   function error(message) {
@@ -101,6 +105,13 @@ export async function videoPanel({ sheet, icon, esc, signal, back, readDescripti
   get('#videoBack')?.addEventListener('click', () => { cancel(); back(); });
   stop.onclick = cancel;
   description.onclick = () => readDescription(videoLink(input.value));
+  get('#openCloud').onclick = async () => {
+    get('#openCloud').disabled = true;
+    key = await videoKey();
+    if (signal.aborted) return;
+    showCloud = true;
+    refresh();
+  };
   input.oninput = () => { status.textContent = ''; refresh(); };
   get('#videoPaste')?.addEventListener('click', async () => {
     try { input.value = (await navigator.clipboard.readText()).trim(); input.oninput(); }
@@ -145,7 +156,7 @@ export async function videoPanel({ sheet, icon, esc, signal, back, readDescripti
 
   form.onsubmit = async (event) => {
     event.preventDefault();
-    if (job || signal.aborted || (file && !settings)) return;
+    if (job || signal.aborted || !showCloud || (file && !settings)) return;
     if (settings && key) return sheet.close();
     const link = videoLink(input.value);
     if (!settings && !file && !link) return error('Paste a public YouTube link or choose a video file.');
@@ -165,7 +176,7 @@ export async function videoPanel({ sheet, icon, esc, signal, back, readDescripti
         task.throwIfAborted();
         refresh();
         if (settings) {
-          status.textContent = 'Connected. Share a YouTube Short to Forkful or paste its link.';
+          status.textContent = 'Connected. Optional Gemini analysis is available when you explicitly choose it.';
           return;
         }
       }
@@ -186,5 +197,4 @@ export async function videoPanel({ sheet, icon, esc, signal, back, readDescripti
     }
   };
   refresh();
-  if (auto && key && !file && videoLink(url)) form.requestSubmit();
 }
