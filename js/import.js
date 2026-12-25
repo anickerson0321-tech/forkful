@@ -226,8 +226,8 @@ export async function importFromUrl(input, { useProxy = true, server = '' } = {}
       } catch { /* not a matching complete written recipe; preserve original fallback */ }
     }
     throw new ImportError(partial.caption
-      ? 'The written description is missing ingredients or steps. Analyze the video to check the visuals and audio.'
-      : 'No complete written recipe came through. Try analyzing the video itself.',
+      ? 'The description is incomplete and no matching written recipe was found.'
+      : 'No complete written recipe came through. You can choose a saved video clip.',
     partial);
   }
 

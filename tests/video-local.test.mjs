@@ -27,3 +27,33 @@ test('refuses teasers and distinguishes time, heat and nutrition from ingredient
  assert.equal(r.cookTime,null);
  assert.equal(r.servings,null);
 });
+
+test('extracts distinct compound spoken measures, fractions and explicit yield without inventing totals',()=>{
+ const r=assembleLocalEvidence({frames:[{at:0,text:'1 cup beef broth\n2 potatoes\nServes 4'}],speech:[{at:3,text:'Add one teaspoon of garlic powder and half a teaspoon of paprika. Then simmer for ten minutes.'}]});
+ assert.deepEqual(r.ingredients,['1 cup beef broth','2 potatoes','1 tsp garlic powder','½ tsp paprika']);
+ assert.equal(r.servings,4);
+ assert.equal(r.cookTime,null);
+ assert.match(r.instructions[1],/ten minutes/);
+});
+test('preserves conditional narration and highlights unassigned timing overlays separately',()=>{
+ const r=assembleLocalEvidence({frames:[{at:4,text:'450°F\n10 minutes\n1 lb beef'}],speech:[{at:1,text:'I’m going to brown the beef first. Once it’s brown, add the potatoes. You’ll bake it for twelve minutes.'}]});
+ assert.deepEqual(r.instructions,['I’m going to brown the beef first.','Once it’s brown, add the potatoes.','You’ll bake it for twelve minutes.']);
+ assert.deepEqual(r.ingredients,['potatoes','1 lb beef']);
+ assert.equal(r.cookTime,null);
+ assert.equal(r.prepTime,null);
+ assert(r.localVideoChecks.some(x=>x.includes('450°F')&&x.includes('0:04')));
+ assert(r.localVideoChecks.some(x=>x.includes('10 minutes')));
+ assert(r.localVideoChecks.some(x=>x.includes('Amounts not stated: potatoes')));
+});
+test('keeps ingredient names containing and, and does not split an ambiguous shared amount',()=>{
+ const r=assembleLocalEvidence({speech:[{text:'Add one and a half cups of mac and cheese and two teaspoons of butter. Add salt and pepper to taste.'}]});
+ assert.deepEqual(r.ingredients,['1½ cup mac and cheese','2 tsp butter','salt to taste','pepper to taste']);
+ const q=assembleLocalEvidence({speech:[{at:1,text:'Add one teaspoon of salt and pepper.'}]});
+ assert.deepEqual(q.ingredients,['1 tsp salt and pepper']);
+ assert(q.localVideoChecks.some(x=>x.includes('combined measure')));
+});
+test('a later visible measurement fills an explicit unmeasured ingredient but disagreement stays flagged',()=>{
+ const r=assembleLocalEvidence({speech:[{at:1,text:'Add the potatoes.'},{at:5,text:'Add three potatoes.'}],frames:[{at:3,text:'2 potatoes'}]});
+ assert.deepEqual(r.ingredients,['2 potatoes']);
+ assert(r.localVideoChecks.some(x=>x.includes('conflicting amounts')&&x.includes('0:03')&&x.includes('0:05')));
+});
