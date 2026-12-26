@@ -1,7 +1,7 @@
 // Offline support and Android share target.
 // App files load from the network when online (so updates show up right away)
 // and fall back to the saved copy when offline.
-const CACHE = 'forkful-v9';
+const CACHE = 'forkful-v10';
 const VIDEO_CACHE = 'forkful-video-assets-v1';
 const SHARE_CACHE = 'forkful-share';
 const SHELL = [

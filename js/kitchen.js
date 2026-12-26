@@ -13,9 +13,11 @@ export const LOCATIONS = [
 // "eggplant") come before general ones ("chicken", "butter", "egg").
 const SHELF = [
   { kw: ['frozen', 'ice cream'], loc: 'freezer', days: { freezer: 180, fridge: 2 } },
+  { kw: ['leftover', 'cooked'], loc: 'fridge', days: { fridge: 4, freezer: 90 } },
+  { kw: ['canned soup', 'can of soup', 'canned stew', 'can of stew'], loc: 'pantry', days: { pantry: 365, fridge: 4 } },
+  { kw: ['soup', 'stew', 'chili con'], loc: 'fridge', days: { fridge: 4, freezer: 90 } },
   { kw: ['eggplant', 'aubergine', 'green bean', 'string bean'], loc: 'fridge', days: { fridge: 6, freezer: 240 } },
   { kw: ['juice'], loc: 'fridge', days: { fridge: 7, freezer: 180 } },
-  { kw: ['leftover', 'cooked', 'soup', 'stew', 'chili con'], loc: 'fridge', days: { fridge: 4, freezer: 90 } },
   { kw: ['broth', 'stock', 'bouillon', 'canned', 'can of', 'bean', 'chickpea', 'lentil', 'peanut butter', 'soy sauce', 'sauce', 'paste', 'powder', 'seasoning', 'flour', 'sugar', 'cornstarch', 'corn starch', 'rice', 'pasta', 'spaghetti', 'noodle', 'oats', 'oil', 'vinegar', 'honey', 'syrup', 'spice', 'cereal', 'cracker', 'nut', 'almond', 'chips', 'baking', 'vanilla', 'cocoa', 'chocolate', 'coffee', 'tea', 'salt', 'pepper flakes', 'black pepper', 'ground pepper'], loc: 'pantry', days: { pantry: 365, fridge: 365 } },
   { kw: ['yogurt', 'sour cream', 'cream cheese', 'cottage cheese', 'ricotta', 'hummus'], loc: 'fridge', days: { fridge: 14, freezer: 60 } },
   { kw: ['ground beef', 'ground turkey', 'ground pork', 'mince', 'chicken', 'turkey', 'pork', 'sausage'], loc: 'fridge', days: { fridge: 2, freezer: 120 } },
@@ -71,10 +73,22 @@ export function estimateUseBy(name, location, from = new Date()) {
 
 export function daysLeft(useBy, today = new Date()) {
   if (!useBy) return null;
+  if (typeof useBy !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(useBy)) return NaN;
   const [y, m, d] = useBy.split('-').map(Number);
+  const deadline = new Date(y, m - 1, d);
+  if (ymd(deadline) !== useBy) return NaN;
   const t = new Date(today);
   t.setHours(0, 0, 0, 0);
-  return Math.round((new Date(y, m - 1, d) - t) / 86400000);
+  return Math.round((deadline - t) / 86400000);
+}
+
+export function needsDateReview(it, today = new Date()) {
+  const left = daysLeft(it.useBy, today);
+  return left != null && (!Number.isFinite(left) || left < 0);
+}
+
+export function availableStock(pantry, today = new Date()) {
+  return pantry.filter((it) => !needsDateReview(it, today));
 }
 
 export function makePantryItem(line, location = null, from = new Date()) {
@@ -126,13 +140,14 @@ function ingredientsOf(recipe) {
 }
 
 export function matchRecipe(recipe, pantry, { assumeBasics = true, today = new Date() } = {}) {
-  const items = pantry.map((it) => ({ ...it, key: it.key || normalizeName(it.name), left: daysLeft(it.useBy, today) }));
+  const items = availableStock(pantry, today).map((it) => ({ ...it, key: it.key || normalizeName(it.name), left: daysLeft(it.useBy, today) }));
   const have = [];
   const missing = [];
   const usesSoon = new Set();
   for (const ing of ingredientsOf(recipe)) {
-    if (assumeBasics && isBasic(ing.key)) continue;
     const hit = items.find((it) => covers(it.key, ing.key));
+    // A recorded past-date staple should not be silently assumed available.
+    if (assumeBasics && isBasic(ing.key) && (hit || !pantry.some((it) => covers(it.key || normalizeName(it.name), ing.key)))) continue;
     if (hit) {
       have.push(ing.line);
       if (hit.left != null && hit.left <= 3) usesSoon.add(hit.id);
@@ -167,14 +182,20 @@ export function isMainMeal(recipe) {
 
 // A few days of dinners that use what's on hand, things about to go off first.
 export function suggestPlan(recipes, pantry, { days = 5, ...opts } = {}) {
-  const pool = whatCanIMake(recipes.filter(isMainMeal), pantry, { ...opts, maxMissing: 5, minScore: 0.3 });
   const chosen = [];
+  const usedTitles = new Set();
   const usedProteins = new Set();
   const proteinKeys = (m) => m.have.map((l) => normalizeName(parseIngredient(l).name)).filter((k) => categorize(k) === 'Meat & Seafood');
-  while (chosen.length < days && pool.length) {
+  while (chosen.length < days) {
+    const date = new Date(opts.today || new Date());
+    date.setDate(date.getDate() + chosen.length);
+    const pool = whatCanIMake(recipes.filter((r) => isMainMeal(r) && !usedTitles.has(r.title.toLowerCase())), pantry,
+      { ...opts, today: date, maxMissing: 5, minScore: 0.3 });
+    if (!pool.length) break;
     pool.sort((a, b) => rank(b) - rank(a));
     const next = pool.shift();
     chosen.push(next);
+    usedTitles.add(next.recipe.title.toLowerCase());
     proteinKeys(next).forEach((k) => usedProteins.add(k));
   }
   return chosen;
@@ -218,11 +239,11 @@ export function useItUpTip(name) {
   };
 }
 
-// Items that need using soon (including anything past its date), soonest first.
+// Items within their recorded date, soonest first. Past dates have a separate review list.
 export function useSoon(pantry, { within = 3, today = new Date() } = {}) {
   return pantry
     .map((it) => ({ ...it, left: daysLeft(it.useBy, today) }))
-    .filter((it) => it.left != null && it.left <= within)
+    .filter((it) => it.left != null && it.left >= 0 && it.left <= within)
     .sort((a, b) => a.left - b.left);
 }
 
@@ -341,7 +362,7 @@ function groupMatch(group, items) {
 
 // Prep projects you can do with what you have, best first.
 export function prepIdeas(pantry, { today = new Date() } = {}) {
-  const items = pantry.map((it) => ({ ...it, key: it.key || normalizeName(it.name), left: daysLeft(it.useBy, today) }));
+  const items = availableStock(pantry, today).map((it) => ({ ...it, key: it.key || normalizeName(it.name), left: daysLeft(it.useBy, today) }));
   const out = [];
   for (const p of PREP_PROJECTS) {
     const used = new Set();
