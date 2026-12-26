@@ -445,10 +445,11 @@ function kitchenCandidates() {
 // then calls `done` so the screen can refresh.
 const lookedUp = new Set();
 function fetchKitchenRecipes(done) {
-  const soon = K.useSoon(state.pantry, { within: 5 }).map((it) => it.name);
-  const proteins = state.pantry.filter((it) => P.categorize(it.name) === 'Meat & Seafood').map((it) => it.name);
-  const produce = state.pantry.filter((it) => P.categorize(it.name) === 'Produce').map((it) => it.name);
-  const names = [...new Set([...proteins, ...soon, ...produce, ...state.pantry.map((it) => it.name)])].slice(0, 4).filter((n) => !lookedUp.has(n));
+  const stock = K.availableStock(state.pantry);
+  const soon = K.useSoon(stock, { within: 5 }).map((it) => it.name);
+  const proteins = stock.filter((it) => P.categorize(it.name) === 'Meat & Seafood').map((it) => it.name);
+  const produce = stock.filter((it) => P.categorize(it.name) === 'Produce').map((it) => it.name);
+  const names = [...new Set([...proteins, ...soon, ...produce, ...stock.map((it) => it.name)])].slice(0, 4).filter((n) => !lookedUp.has(n));
   if (!names.length) return false;
   names.forEach((n) => lookedUp.add(n));
   const options = { useProxy: state.settings.useProxy !== false, server: state.settings.importServer || '' };
@@ -469,7 +470,8 @@ function groceryModeSeg(mode) {
 
 function useBadge(it) {
   const d = K.daysLeft(it.useBy);
-  if (d == null) return '';
+  if (d == null) return '<span class="use-badge">no date</span>';
+  if (!Number.isFinite(d)) return '<span class="use-badge bad">check date</span>';
   const cls = d <= 1 ? 'bad' : d <= 3 ? 'warn' : '';
   const txt = d < 0 ? 'past date' : d === 0 ? 'use today' : d === 1 ? '1 day' : d < 14 ? `${d} days` : `${Math.round(d / 7)} wks`;
   return `<span class="use-badge ${cls}">${txt}</span>`;
@@ -532,7 +534,7 @@ function kitchenItemSheet(id) {
     <form id="kiForm" class="stack">
       <label class="field"><span>Amount</span><input id="kiAmt" value="${esc(P.groceryAmount(it))}" placeholder="e.g. 2 lb" autocomplete="off"></label>
       <div class="field"><span>Where it is</span><div class="seg" id="kiLoc">${K.LOCATIONS.map((l) => `<button type="button" class="${l.id === loc ? 'on' : ''}" data-loc="${l.id}">${l.emoji} ${l.label.split(' ')[0]}</button>`).join('')}</div></div>
-      <label class="field"><span>Use by <small>our estimate — change it to match the package</small></span><input id="kiDate" type="date" value="${esc(it.useBy || '')}"></label>
+      <label class="field"><span>Use by <small>Estimate only. Refrigerated cooked leftovers: usually 3–4 days from cooking, not entry.</small></span><input id="kiDate" type="date" value="${esc(it.useBy || '')}"></label>
       <div class="sheet-actions"><button type="button" class="btn ghost" id="kiUsed">${icon('check')} Used it up</button><button class="btn primary">Save</button></div>
     </form>`);
   const date = s.el.querySelector('#kiDate');
@@ -541,7 +543,10 @@ function kitchenItemSheet(id) {
     b.onclick = () => {
       loc = b.dataset.loc;
       s.el.querySelectorAll('[data-loc]').forEach((x) => x.classList.toggle('on', x === b));
-      if (!dateTouched) date.value = K.estimateUseBy(it.name, loc) || '';
+      if (!dateTouched) {
+        const candidate = loc === it.location ? it.useBy : K.estimateUseBy(it.name, loc);
+        date.value = K.needsDateReview(it) ? (it.useBy || '') : ([it.useBy, candidate].filter(Boolean).sort()[0] || '');
+      }
     };
   });
   s.el.querySelector('#kiUsed').onclick = () => { s.close(); removeKitchenItem(id); };
@@ -549,7 +554,7 @@ function kitchenItemSheet(id) {
     e.preventDefault();
     const amt = s.el.querySelector('#kiAmt').value.trim();
     const p = amt ? P.parseIngredient(`${amt} ${it.name}`) : { qty: null, unit: null, unitText: '' };
-    S.updatePantryItem(id, { qty: p.qty, unit: p.unit, unitText: p.unitText, location: loc, useBy: date.value || null });
+    S.updatePantryItem(id, { qty: p.qty, unit: p.unit, unitText: p.unitText, location: loc, useBy: !dateTouched && K.needsDateReview(it) ? it.useBy : (date.value || null) });
     s.close();
   };
 }
@@ -562,7 +567,7 @@ function removeKitchenItem(id) {
 }
 
 function staplesSheet() {
-  const have = new Set(state.pantry.map((p) => p.key));
+  const have = new Set(K.availableStock(state.pantry).map((p) => p.key));
   const picked = new Set();
   const s = openSheet('', { className: 'tall' });
   const draw = () => {
@@ -606,7 +611,7 @@ function kitchenPlanSheet() {
     const keepMissing = s.el.querySelector('#kpMissing')?.checked ?? true;
     const picks = K.suggestPlan(kitchenCandidates(), state.pantry, { days, assumeBasics: state.settings.assumeBasics !== false });
     s.set(`<h2 class="sheet-title">Meals from your kitchen</h2>
-      <p class="muted small">Dinners that use what you have, starting with food that needs using soon.</p>
+      <p class="muted small">Dinners use recorded stock within its date on the planned day. Check freshness and quantities before cooking.</p>
       <div class="seg">${[3, 5, 7].map((n) => `<button class="${n === days ? 'on' : ''}" data-days="${n}">${n} days</button>`).join('')}</div>
       ${picks.length ? `<ol class="kplan">${picks.map((m, i) => `<li><span class="kday">${dayLabel(i)}</span>${thumb(m.recipe, 'mini')}<div><strong>${esc(m.recipe.title)}</strong>
         <small>${m.missing.length ? `Missing ${m.missing.length}: ${esc(m.missing.map((l) => P.parseIngredient(l).name).join(', '))}` : 'You have everything'}${m.usesSoon ? ' · uses food to use soon' : ''}</small></div></li>`).join('')}</ol>
@@ -744,6 +749,7 @@ const VIEWS = {
   kitchen() {
     const items = state.pantry;
     const soon = K.useSoon(items);
+    const past = items.filter((it) => K.needsDateReview(it));
     const checked = state.groceries.filter((g) => g.checked).length;
     const byLoc = (loc) => items.filter((it) => it.location === loc)
       .sort((a, b) => (K.daysLeft(a.useBy) ?? 9999) - (K.daysLeft(b.useBy) ?? 9999) || a.name.localeCompare(b.name));
@@ -763,6 +769,7 @@ const VIEWS = {
           <button class="kaction" data-action="kitchen-plan"><span>📅</span><strong>Plan my meals</strong><small>A few days from your kitchen</small></button>
           <a class="kaction" href="#/stretch"><span>🫙</span><strong>Stretch & prep</strong><small>${soon.length ? `${soon.length} to use soon` : 'Make food last longer'}</small></a>
         </div>
+        ${past.length ? `<section class="ggroup review-group"><h3>⚠️ Review dates <span>${past.length}</span></h3><p class="muted small">Excluded from recipe and prep suggestions. Check the package and storage history; discard unsafe food. Estimates alone do not establish safety.</p><ul>${past.map(kitchenRow).join('')}</ul></section>` : ''}
         ${soon.length ? `<section class="ggroup soon-group"><h3>⏰ Use soon <span>${soon.length}</span></h3><ul>${soon.map(kitchenRow).join('')}</ul></section>` : ''}
         ${K.LOCATIONS.map((l) => { const list = byLoc(l.id); return list.length ? `<section class="ggroup"><h3>${l.emoji} ${l.label} <span>${list.length}</span></h3><ul>${list.map(kitchenRow).join('')}</ul></section>` : ''; }).join('')}`
         : emptyState('🧺', 'What\'s in your kitchen?', 'Add what you have and Forkful will suggest meals, prep projects and ways to make food last.',
@@ -794,12 +801,14 @@ const VIEWS = {
       ['🛒 Missing 1–2 things', results.map((m, i) => [m, i]).filter(([m]) => m.missing.length >= 1 && m.missing.length <= 2)],
       ['📝 Missing a few', results.map((m, i) => [m, i]).filter(([m]) => m.missing.length > 2)],
     ];
-    const main = K.useSoon(state.pantry, { within: 5 }).map((it) => it.name);
-    state.pantry.filter((it) => P.categorize(it.name) === 'Meat & Seafood').forEach((it) => main.push(it.name));
-    state.pantry.forEach((it) => main.push(it.name));
+    const stock = K.availableStock(state.pantry);
+    const main = K.useSoon(stock, { within: 5 }).map((it) => it.name);
+    stock.filter((it) => P.categorize(it.name) === 'Meat & Seafood').forEach((it) => main.push(it.name));
+    stock.forEach((it) => main.push(it.name));
     const ideas = [...new Set(main)].slice(0, 4);
     return `
-      ${topbar('What can I make?', { back: '#/kitchen', eyebrow: `Using the ${state.pantry.length} things in your kitchen` })}
+      ${topbar('What can I make?', { back: '#/kitchen', eyebrow: `Matching ${stock.length} recorded items` })}
+      <p class="muted small">Past dates are excluded. Check freshness, storage and quantities before cooking; missing dates are not a safety guarantee.</p>
       ${searching ? '<div class="loading small-load"><span class="spinner"></span> Looking for more recipes that use what you have…</div>' : ''}
       <div class="setting basics"><div><strong>Assume I have the basics</strong><small>Salt, pepper, oil, sugar, spices and baking soda/powder</small></div>
         <button class="switch ${assumeBasics ? 'on' : ''}" role="switch" aria-checked="${assumeBasics}" data-action="toggle-basics"><span></span></button></div>
@@ -818,11 +827,13 @@ const VIEWS = {
       return `${topbar('Stretch & prep', { back: '#/kitchen' })}${emptyState('🫙', 'Add what you have first', 'Tips and prep projects are built from what\'s in your kitchen.', '<a class="btn primary" href="#/kitchen">Go to My Kitchen</a>')}`;
     }
     const soon = K.useSoon(state.pantry, { within: 4 });
+    const past = state.pantry.filter((it) => K.needsDateReview(it));
     const ideas = K.prepIdeas(state.pantry);
     ui.prepIdeas = ideas;
     const soonIds = new Set(soon.map((it) => it.id));
     return `
       ${topbar('Stretch & prep', { back: '#/kitchen', eyebrow: 'Waste less, make it last' })}
+      ${past.length ? `<section><div class="section-head"><h2>⚠️ Review dates</h2></div>${past.map((it) => `<div class="tipcard"><div class="tiphead"><strong>${esc(it.name)}</strong>${useBadge(it)}</div><p>Excluded from use and freeze suggestions. Check its storage history and date; discard unsafe food. Freezing does not make unsafe food safe.</p><div class="tipbtns"><button class="btn soft sm" data-action="kitchen-item" data-id="${it.id}">Review item</button><button class="btn ghost sm" data-action="kitchen-remove" data-id="${it.id}">Remove item</button></div></div>`).join('')}</section>` : ''}
       <section>
         <div class="section-head"><h2>⏰ Use it up</h2></div>
         ${soon.length ? soon.map((it) => {
@@ -2113,8 +2124,13 @@ const actions = {
   'kitchen-item'(el) { kitchenItemSheet(el.dataset.id); },
   'kitchen-remove'(el) { removeKitchenItem(el.dataset.id); },
   'kitchen-freeze'(el) {
+    const it = state.pantry.find((x) => x.id === el.dataset.id);
+    if (!it || K.needsDateReview(it) || !it.useBy || it.location === 'freezer') {
+      toast('Review the date and storage history first');
+      return;
+    }
     S.updatePantryItem(el.dataset.id, { location: 'freezer' });
-    toast('Moved to the freezer — it\'ll keep much longer');
+    toast('Recorded in freezer. Freeze only food still safe to eat.');
   },
   'kitchen-staples'() { staplesSheet(); },
   'kitchen-plan'() { kitchenPlanSheet(); },
@@ -2136,6 +2152,12 @@ const actions = {
   'save-project'(el) {
     const idea = ui.prepIdeas[+el.dataset.i];
     if (!idea) return;
+    if (!K.prepIdeas(state.pantry).some((current) => current.project.id === idea.project.id &&
+      idea.uses.every((u) => current.uses.some((v) => v.id === u.id)))) {
+      toast('Your kitchen dates changed. Review the updated prep ideas.');
+      render();
+      return;
+    }
     const saved = S.saveRecipe({ ...S.emptyRecipe(), ...K.projectToRecipe(idea) });
     go(`#/recipe/${saved.id}`);
     toast('Saved to your recipes');

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   guessLocation, estimateUseBy, daysLeft, makePantryItem, splitItems, covers, matchRecipe, whatCanIMake,
-  suggestPlan, useItUpTip, useSoon, prepIdeas, projectToRecipe,
+  suggestPlan, useItUpTip, useSoon, prepIdeas, projectToRecipe, availableStock, needsDateReview,
 } from '../js/kitchen.js';
 import { normalizeName } from '../js/parse.js';
 
@@ -31,6 +31,8 @@ test('estimates use-by dates', () => {
   assert.equal(estimateUseBy('milk', 'fridge', TODAY), '2026-10-17');
   assert.equal(estimateUseBy('rice', 'pantry', TODAY), null);
   assert.equal(estimateUseBy('eggs', 'freezer', TODAY), null);
+  assert.equal(estimateUseBy('green bean soup', 'fridge', TODAY), '2026-10-14');
+  assert.equal(guessLocation('canned soup'), 'pantry');
   assert.equal(daysLeft('2026-10-12', TODAY), 2);
   assert.equal(daysLeft('2026-10-09', TODAY), -1);
   assert.equal(daysLeft(null, TODAY), null);
@@ -93,7 +95,7 @@ test('use-it-up tips and soon-to-expire items', () => {
   assert.equal(useItUpTip('ripe bananas').search, 'banana bread');
   assert.match(useItUpTip('mystery jar').tip, /freeze/);
   const pantry = [item('milk', { useBy: '2026-10-12' }), item('spinach', { useBy: '2026-10-09' }), item('rice'), item('cheddar', { useBy: '2026-11-01' })];
-  assert.deepEqual(useSoon(pantry, { today: TODAY }).map((i) => [i.name, i.left]), [['spinach', -1], ['milk', 2]]);
+  assert.deepEqual(useSoon(pantry, { today: TODAY }).map((i) => [i.name, i.left]), [['milk', 2]]);
 });
 
 test('suggests prep projects from what you have', () => {
@@ -112,4 +114,45 @@ test('suggests prep projects from what you have', () => {
   assert.equal(r.title, 'Freezer burritos');
   assert.equal(r.ingredients.length, 5);
   assert.ok(r.instructions.length >= 3);
+});
+
+test('past-date and invalid stock is excluded from every suggestion but not removed', () => {
+  const old = item('cooked chicken', { useBy: '2026-10-08' });
+  const invalid = item('milk', { useBy: '2026-02-30' });
+  const rice = item('rice');
+  const tortillas = item('tortillas');
+  const recipe = { title: 'Chicken rice bowl', ingredients: ['cooked chicken', 'rice'] };
+  const stock = [old, invalid, rice, tortillas];
+  assert.deepEqual(availableStock(stock, TODAY), [rice, tortillas]);
+  assert.ok(needsDateReview(old, TODAY) && needsDateReview(invalid, TODAY));
+  assert.deepEqual(matchRecipe(recipe, stock, { today: TODAY }).missing, ['cooked chicken']);
+  assert.equal(matchRecipe(recipe, stock, { today: TODAY }).usesSoon, 0);
+  assert.equal(whatCanIMake([recipe], stock, { today: TODAY }).length, 0);
+  assert.equal(suggestPlan([recipe], stock, { today: TODAY }).length, 0);
+  assert.ok(prepIdeas(stock, { today: TODAY }).every(i => !i.uses.some(u => u.id === old.id)));
+  assert.ok(!prepIdeas(stock, { today: TODAY }).some(i => i.project.id === 'burritos'));
+  assert.equal(stock.length, 4);
+  const fresh = item('cooked chicken', { useBy: '2026-10-10' });
+  const both = [...stock, fresh];
+  const match = matchRecipe(recipe, both, { today: TODAY });
+  assert.equal(match.missing.length, 0);
+  assert.equal(match.usesSoon, 1);
+  assert.equal(suggestPlan([recipe], both, { today: TODAY }).length, 1);
+  assert.ok(prepIdeas(both, { today: TODAY }).some(i => i.project.id === 'burritos' && i.uses.some(u => u.id === fresh.id)));
+  assert.equal(needsDateReview(rice, TODAY), false);
+});
+
+test('assumed basics do not hide explicitly past-date ingredients', () => {
+  const oil = item('olive oil', { useBy: '2026-10-01' });
+  assert.deepEqual(matchRecipe({ ingredients: ['1 tbsp olive oil'] }, [oil], { today: TODAY }).missing, ['1 tbsp olive oil']);
+});
+
+test('future dinners cannot claim food past its date on that day', () => {
+  const stock = [item('cooked chicken', { useBy: '2026-10-10' }), item('rice'), item('carrot')];
+  const recipes = ['Chicken bowl', 'Chicken soup'].map(title => ({title, ingredients: ['cooked chicken', 'rice', 'carrot']}));
+  const plan = suggestPlan(recipes, stock, { today: TODAY, days: 2 });
+  assert.equal(plan.length, 2);
+  assert.equal(plan[0].missing.length, 0);
+  assert.deepEqual(plan[1].missing, ['cooked chicken']);
+  assert.equal(plan[1].usesSoon, 0);
 });

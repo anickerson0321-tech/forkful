@@ -1,6 +1,6 @@
 // App state persisted to localStorage.
 import { uid, addToGroceryList, groceryAmount } from './parse.js';
-import { makePantryItem, splitItems, estimateUseBy } from './kitchen.js';
+import { makePantryItem, splitItems, estimateUseBy, needsDateReview } from './kitchen.js';
 import { SAMPLE_RECIPES, STARTER_IDS, STARTER_COOKBOOKS } from './samples.js';
 
 const KEY = 'forkful:v1';
@@ -217,16 +217,14 @@ export function addLinesToGroceries(lines, recipe = null) {
 // ---------- My Kitchen (pantry, fridge, freezer) ----------
 
 function upsertPantry(item) {
-  const same = state.pantry.find((p) => p.key === item.key && p.location === item.location);
+  const same = state.pantry.find((p) => p.key === item.key && p.location === item.location && p.useBy === item.useBy && !needsDateReview(p));
   if (!same) {
     state.pantry.push(item);
     return;
   }
-  // Bought again: refresh the date and add up amounts when the units agree.
+  // Combine only matching date batches; a new purchase must not renew older stock.
   if (same.qty != null && item.qty != null && (same.unit || '') === (item.unit || '')) same.qty = Math.round((same.qty + item.qty) * 100) / 100;
   else if (item.qty != null) Object.assign(same, { qty: item.qty, unit: item.unit, unitText: item.unitText });
-  same.useBy = item.useBy;
-  same.added = item.added;
 }
 
 export function addPantryText(text, location = null) {
@@ -242,7 +240,10 @@ export function addPantryText(text, location = null) {
 export function updatePantryItem(id, patch) {
   const it = state.pantry.find((p) => p.id === id);
   if (!it) return;
-  if (patch.location && patch.location !== it.location && !('useBy' in patch)) patch.useBy = estimateUseBy(it.name, patch.location);
+  // Moving a row does not revive food already past its recorded date.
+  if (patch.location && patch.location !== it.location && !('useBy' in patch)) {
+    if (!needsDateReview(it)) patch.useBy = estimateUseBy(it.name, patch.location);
+  }
   Object.assign(it, patch);
   save();
 }
