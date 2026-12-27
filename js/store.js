@@ -1,6 +1,6 @@
 // App state persisted to localStorage.
 import { uid, addToGroceryList, groceryAmount, normalizeName, UNITS } from './parse.js';
-import { makePantryItem, splitItems, estimateUseBy, needsDateReview, guessLocation, availableStock, LOCATIONS } from './kitchen.js';
+import { makePantryItem, splitItems, estimateUseBy, needsDateReview, guessLocation, availableStock, LOCATIONS, ymd } from './kitchen.js';
 import { inventoryKey, planConsumption } from './inventory.js';
 import { SAMPLE_RECIPES, STARTER_IDS, STARTER_COOKBOOKS } from './samples.js';
 
@@ -258,27 +258,81 @@ export function addReviewedReceipt(rows, groceryIds = []) {
   return items.length;
 }
 
+// Legacy logs only had lastCooked; use that stable reference, not a new
+// subtraction ID every time the old recipe is opened.
+export function latestCookRef(recipe) {
+  const records = Array.isArray(recipe.cookRecords) ? recipe.cookRecords : [];
+  const last = Number(recipe.lastCooked);
+  const date = last > 0 && Number.isFinite(last) ? ymd(new Date(last)) : null;
+  const recorded = [...records].reverse().find(r=>r.cookedOn===date);
+  return recorded || {id:`legacy:${recipe.id}:${date || 'unknown'}`,cookedOn:date};
+}
+
+export function setCurrentStock(recipeId, ref, edits) {
+  const r=getRecipe(recipeId);
+  if (!r || !ref?.id) return {ok:false,reason:'changed'};
+  const latest=latestCookRef(r);
+  const knownRef=latest.id===ref.id?latest:(r.cookRecords||[]).find(c=>c.id===ref.id);
+  if (!knownRef) return {ok:false,reason:'changed'};
+  if (!Array.isArray(edits) || !edits.length || new Set(edits.map(e=>e.id)).size!==edits.length) return {ok:false,reason:'invalid'};
+  for (const edit of edits) {
+    const it=state.pantry.find(i=>i.id===edit.id);
+    if (!it || JSON.stringify(it)!==edit.expected) return {ok:false,reason:'changed'};
+    if (!Number.isFinite(edit.qty) || edit.qty<0 || (edit.unit && !UNITS[edit.unit])) return {ok:false,reason:'invalid'};
+  }
+  const changed=edits.filter(e=>{const it=state.pantry.find(i=>i.id===e.id);return e.qty!==it.qty || (e.unit||null)!==(it.unit||null)});
+  if (!changed.length) return {ok:true,changed:0};
+  const before=state.pantry, prior=r.stockCorrections;
+  const ids=new Map(changed.map(e=>[e.id,e]));
+  state.pantry=before.map(it=>{const e=ids.get(it.id);return e?{...it,qty:e.qty,unit:e.unit||null,unitText:e.unit?UNITS[e.unit].label:''}:it});
+  const snapshots=new Map(changed.map(e=>[e.id,JSON.stringify(state.pantry.find(i=>i.id===e.id))]));
+  const priorBalances=(prior||[]).find(c=>c.cookId===ref.id)?.balances||[];
+  const mergedBalances=new Map(priorBalances.map(b=>[b.id,b]));
+  for(const {id,qty,unit} of changed)mergedBalances.set(id,{id,qty,unit:unit||null});
+  const correction={cookId:knownRef.id,cookedOn:knownRef.cookedOn||null,updatedAt:Date.now(),balances:[...mergedBalances.values()]};
+  r.stockCorrections=[...(prior||[]).filter(c=>c.cookId!==ref.id).slice(-49),correction];
+  if(!save()){state.pantry=before;r.stockCorrections=prior;return {ok:false,reason:'storage'};}
+  return {ok:true,changed:changed.length,undo:()=>{
+    if (r.stockCorrections?.at(-1)!==correction || changed.some(e=>JSON.stringify(state.pantry.find(i=>i.id===e.id))!==snapshots.get(e.id))) return false;
+    const current=state.pantry,cur=r.stockCorrections;
+    state.pantry=current.map(it=>ids.has(it.id)?before.find(x=>x.id===it.id):it);
+    r.stockCorrections=prior;
+    if(!save()){state.pantry=current;r.stockCorrections=cur;return false;}
+    return true;
+  }};
+}
+
 // The review and the actual write share the same calculation. A session ID
 // prevents a double-click or repeated confirmation from subtracting twice.
-export function recordCook(id, needs, edits, eventId, expectedChanges, {logOnly=false,stockOnly=false} = {}) {
+export function recordCook(id, needs, edits, eventId, expectedChanges, {logOnly=false,stockOnly=false,cookedOn=ymd(new Date())} = {}) {
   const r = getRecipe(id);
   if (!r || !eventId || (r.cookEventIds || []).includes(eventId)) return {ok:false, reason:'already'};
+  const today=ymd(new Date());
+  const date=new Date(cookedOn+'T12:00:00');
+  if (typeof cookedOn!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(cookedOn) || !Number.isFinite(date.getTime()) || ymd(date)!==cookedOn || cookedOn>today) return {ok:false,reason:'date'};
+  // Old or already logged cooks never subtract today's stock; updating
+  // absolute current balances is a separate explicit operation.
+  if (stockOnly || (!logOnly && cookedOn!==today)) return {ok:false,reason:'historical'};
   const preview = logOnly ? {changes:[], rows:[]} : planConsumption(needs, availableStock(state.pantry), edits);
   if (!logOnly && JSON.stringify(preview.changes) !== JSON.stringify(expectedChanges)) return {ok:false, reason:'changed'};
   const before = state.pantry;
-  const prior = {cookedCount:r.cookedCount, lastCooked:r.lastCooked, cookEventIds:r.cookEventIds};
+  const prior = {cookedCount:r.cookedCount, lastCooked:r.lastCooked, cookEventIds:r.cookEventIds,cookRecords:r.cookRecords};
   const changes = new Map(preview.changes.map(c=>[c.id,c]));
   state.pantry = before.map(it=>changes.has(it.id) ? {...it,qty:changes.get(it.id).after} : it);
   const after = new Map(preview.changes.map(c=>[c.id,JSON.stringify(state.pantry.find(i=>i.id===c.id))]));
-  if (!stockOnly) {r.cookedCount = (r.cookedCount || 0) + 1; r.lastCooked = Date.now();}
+  r.cookedCount=(r.cookedCount||0)+1;
+  const stamp=cookedOn===today?Date.now():date.getTime();
+  r.lastCooked=Math.max(Number(r.lastCooked)||0,stamp);
+  const ref={id:eventId,cookedOn,recordedAt:Date.now(),stockUpdated:!logOnly};
+  r.cookRecords=[...(r.cookRecords||[]).slice(-49),ref];
   r.cookEventIds = [...(r.cookEventIds || []).slice(-49),eventId];
   const recordedCount = r.cookedCount;
   if (!save()) { state.pantry=before; Object.assign(r,prior); return {ok:false,reason:'storage'}; }
-  return {ok:true, changed:changes.size, undo:() => {
+  return {ok:true, ref, changed:changes.size, undo:() => {
     // Don't overwrite a later edit or cook.
     if (r.cookedCount !== recordedCount || (r.cookEventIds || []).at(-1) !== eventId ||
       preview.changes.some(c=>JSON.stringify(state.pantry.find(i=>i.id===c.id))!==after.get(c.id))) return false;
-    const current = state.pantry; const cur = {cookedCount:r.cookedCount,lastCooked:r.lastCooked,cookEventIds:r.cookEventIds};
+    const current = state.pantry; const cur = {cookedCount:r.cookedCount,lastCooked:r.lastCooked,cookEventIds:r.cookEventIds,cookRecords:r.cookRecords};
     state.pantry = current.map(it=>changes.has(it.id) ? before.find(x=>x.id===it.id) : it);
     Object.assign(r,prior);
     if (!save()) {state.pantry=current; Object.assign(r,cur); return false;}
