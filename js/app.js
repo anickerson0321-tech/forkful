@@ -610,14 +610,66 @@ function purchasedStockSheet() {
   };
 }
 
+
+function currentStockSheet(recipe,ref) {
+  const needs=I.recipeNeeds(recipe);
+  const lots=[...state.pantry].sort((a,b)=>{
+    const related=it=>needs.some(n=>I.sameIngredient(it,n) || K.covers(P.normalizeName(it.name),P.normalizeName(n.name)));
+    return Number(related(b))-Number(related(a))||a.name.localeCompare(b.name);
+  });
+  const snapshots=new Map(lots.map(it=>[it.id,JSON.stringify(it)]));
+  const previous=(recipe.stockCorrections||[]).find(c=>c.cookId===ref.id);
+  const s=openSheet(`<h2 class="sheet-title">Set amount I have now</h2>
+    <p><strong>${esc(recipe.title)}</strong> · ${ref.cookedOn?esc(ref.cookedOn):'Cook date unknown'}</p>
+    <p class="muted small">For an earlier or already logged cook, enter what is actually left today. We won't subtract the old recipe again or assume when an item was purchased.</p>
+    ${previous?'<p class="muted small">Current balances were previously reviewed for this cook. Enter only amounts you need to correct.</p>':''}
+    <form id="currentStockForm" class="stack">
+    ${lots.map((it,i)=>`<div class="stock-review-row" data-balance="${i}">
+      <strong>${esc(it.name)}</strong>
+      <p class="muted small">Recorded: ${esc(I.amountText(it.qty,it.unit))} · ${esc(it.location)}${it.added?' · recorded '+esc(K.ymd(new Date(it.added))):''}</p>
+      <label class="field"><span>Actual remaining amount</span><input data-actual placeholder="Leave blank to keep unchanged" inputmode="text" autocomplete="off"></label>
+      <small class="muted">Include unit, e.g. 19 tbsp, 0.25 oz or 6.</small>
+    </div>`).join('')}
+    ${lots.length?'':'<p class="muted">No stock recorded. Add your current groceries in My Kitchen.</p>'}
+    <button class="btn primary full" ${lots.length?'':'disabled'}>Save current amounts</button>
+    <button type="button" class="btn ghost full" data-close>Cancel</button></form>`,{className:'tall'});
+  let saving=false;
+  s.el.querySelector('#currentStockForm').onsubmit=e=>{
+    e.preventDefault();if(saving)return;
+    const edits=[];
+    for(let i=0;i<lots.length;i++){
+      const actual=s.el.querySelector(`[data-balance="${i}"] [data-actual]`).value.trim();
+      if(!actual)continue;
+      const p=P.parseIngredient(actual+' ingredient');
+      if(!Number.isFinite(p.qty)||p.qty<0||p.qtyMax!=null||p.name!=='ingredient'){
+        toast('Check the amount for '+lots[i].name);return;
+      }
+      edits.push({id:lots[i].id,qty:p.qty,unit:p.unit,expected:snapshots.get(lots[i].id)});
+    }
+    if(!edits.length){toast('Enter a current amount first');return;}
+    saving=true;
+    const result=S.setCurrentStock(recipe.id,ref,edits);
+    if(!result.ok){saving=false;toast(result.reason==='changed'?'Stock changed. Reopen this review to avoid replacing newer amounts.':'Could not save current amounts. Nothing changed.');return;}
+    s.close();
+    if(!result.changed){toast('Those amounts already match your kitchen');return;}
+    toast('Current kitchen amounts saved',{action:'Undo',onAction:()=>toast(result.undo()?'Stock correction undone':'Stock changed again; undo unavailable')});
+  };
+}
+
 function cookInventorySheet(recipe,factor) {
   const needs=I.recipeNeeds(recipe,factor);
   const eventId=P.uid('cook');
+  const latest=S.latestCookRef(recipe);
+  const refs=[latest,...[...(recipe.cookRecords||[])].reverse().filter(c=>c.id!==latest.id)];
   const stock=()=>K.availableStock(state.pantry);
   const s=openSheet(`<h2 class="sheet-title">Update kitchen after cooking</h2>
     <p><strong>${esc(recipe.title)}</strong> · ${esc(I.amountText((recipe.servings || 1)*factor,null))} ${recipe.servings?'servings':'batches'}</p>
     <p class="muted small">Check the actual amount used. Only measured, matching stock is subtracted; uncertain amounts or unmatched foods are not guessed. Select another item if you used a substitute.</p>
     <form id="cookStockForm" class="stack">
+    <label class="field"><span>Date you cooked <small>Choose actual date for earlier meals</small></span><input id="cookOn" type="date" max="${K.ymd(new Date())}" value="${K.ymd(new Date())}" required></label>
+    ${recipe.cookedCount ? `<label class="field"><span>Already logged? Pick the cook</span><select id="loggedCookRef">${refs.map((ref,i)=>`<option value="${i}">${esc(ref.cookedOn||'Cook date unknown')}${ref.recordedAt?' · logged '+esc(new Date(ref.recordedAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})):''}</option>`).join('')}</select></label><button type="button" class="btn soft full" id="stockOnly">I already logged this cook; set current stock</button>` : ''}
+    <p id="previousCookHint" class="muted small" hidden>Earlier cooking may have used different groceries. Log its date, then set today's actual remaining amounts instead of subtracting the recipe again.</p>
+    <div id="cookMeasuredRows" class="stack">
     ${needs.map(n=>`<div class="stock-review-row" data-row="${n.index}">
       <label class="check-row"><input type="checkbox" data-deduct checked> <strong>${esc(n.name)}</strong></label>
       <p class="muted small">${esc(n.line)}</p>
@@ -625,8 +677,7 @@ function cookInventorySheet(recipe,factor) {
       <label class="field"><span>Unit</span><select data-unit>${I.unitChoices.map(u=>`<option value="${u.value}" ${(n.unit||'')===u.value?'selected':''}>${esc(u.label)}</option>`).join('')}</select></label></div>
       <label class="field"><span>Stock used</span><select data-item><option value="">Match ingredient automatically</option>${stock().map(it=>`<option value="${esc(it.id)}">${esc(it.name)} · ${esc(I.amountText(it.qty,it.unit))}${it.useBy?' · '+esc(it.useBy):''}</option>`).join('')}</select></label>
       <div class="stock-result" data-result></div></div>`).join('')}
-      ${recipe.cookedCount ? '<label class="check-row"><input id="stockOnly" type="checkbox"> I already logged this cook; update stock only</label>' : ''}
-      <p class="muted small" id="stockCount"></p>
+      <p class="muted small" id="stockCount"></p></div>
       <button class="btn primary full" id="cookStockSave">Confirm &amp; update kitchen</button>
       <button type="button" class="btn ghost full" id="cookLogOnly">Log cook without changing stock</button>
     </form>`,{className:'tall'});
@@ -639,6 +690,10 @@ function cookInventorySheet(recipe,factor) {
     }));
   }
   function recalc() {
+    const past=s.el.querySelector('#cookOn').value!==K.ymd(new Date());
+    s.el.querySelector('#previousCookHint').hidden=!past;
+    s.el.querySelector('#cookMeasuredRows').hidden=past;
+    s.el.querySelector('#cookStockSave').textContent=past?'Log past cook & review current amounts':'Confirm & update kitchen';
     preview=I.planConsumption(needs,stock(),read());
     for(const row of preview.rows){
       const target=s.el.querySelector(`[data-row="${row.index}"] [data-result]`);
@@ -655,21 +710,24 @@ function cookInventorySheet(recipe,factor) {
   function finish(logOnly) {
     if (saving) return;
     saving=true;
-    const stockOnly=Boolean(s.el.querySelector('#stockOnly')?.checked);
-    if (stockOnly && logOnly) {saving=false;toast('Nothing to update. Uncheck stock only to log the cook.');return;}
-    const result=S.recordCook(recipe.id,needs,read(),eventId,preview.changes,{logOnly,stockOnly});
+    const cookedOn=s.el.querySelector('#cookOn').value;
+    const past=cookedOn!==K.ymd(new Date());
+    const reviewAfter=past&&!logOnly;
+    const result=S.recordCook(recipe.id,needs,read(),eventId,preview.changes,{logOnly:logOnly||past,cookedOn});
     if (!result.ok) {
       saving=false;
       if(result.reason==='changed'){recalc();toast('Stock changed. Review the updated amounts before confirming.');}
-      else toast(result.reason==='already'?'This cook is already recorded.':'Could not save. No stock was changed.');
+      else toast(result.reason==='already'?'This cook is already recorded.':result.reason==='date'?'Choose a valid cook date, today or earlier.':'Could not save. No stock was changed.');
       return;
     }
     s.close();
-    toast(logOnly?'Cook logged — stock unchanged':`Kitchen updated: ${result.changed} stock lot${result.changed===1?'':'s'}`,
+    if(reviewAfter){whenHistorySettled(()=>currentStockSheet(recipe,result.ref));return;}
+    toast(logOnly||past?'Cook logged — stock unchanged':`Kitchen updated: ${result.changed} stock lot${result.changed===1?'':'s'}`,
       {action:'Undo',onAction:()=>toast(result.undo()?'Cook and stock update undone':'Stock changed again; undo unavailable')});
   }
   form.onsubmit=e=>{e.preventDefault();finish(false);};
   s.el.querySelector('#cookLogOnly').onclick=()=>finish(true);
+  s.el.querySelector('#stockOnly')?.addEventListener('click',()=>{const ref=refs[+s.el.querySelector('#loggedCookRef').value]||latest;s.close();whenHistorySettled(()=>currentStockSheet(recipe,ref));});
 }
 
 function removeKitchenItem(id) {
