@@ -1,6 +1,7 @@
 // App state persisted to localStorage.
-import { uid, addToGroceryList, groceryAmount } from './parse.js';
-import { makePantryItem, splitItems, estimateUseBy, needsDateReview } from './kitchen.js';
+import { uid, addToGroceryList, groceryAmount, normalizeName, UNITS } from './parse.js';
+import { makePantryItem, splitItems, estimateUseBy, needsDateReview, guessLocation, availableStock, LOCATIONS } from './kitchen.js';
+import { inventoryKey, planConsumption } from './inventory.js';
 import { SAMPLE_RECIPES, STARTER_IDS, STARTER_COOKBOOKS } from './samples.js';
 
 const KEY = 'forkful:v1';
@@ -217,14 +218,14 @@ export function addLinesToGroceries(lines, recipe = null) {
 // ---------- My Kitchen (pantry, fridge, freezer) ----------
 
 function upsertPantry(item) {
-  const same = state.pantry.find((p) => p.key === item.key && p.location === item.location && p.useBy === item.useBy && !needsDateReview(p));
+  const same = state.pantry.find((p) => inventoryKey(p.name) === inventoryKey(item.name) && p.location === item.location && p.useBy === item.useBy && !needsDateReview(p) && (p.unit || null) === (item.unit || null) && (p.qty == null) === (item.qty == null) && !p.labelGrams && !p.labelTsp);
   if (!same) {
     state.pantry.push(item);
     return;
   }
   // Combine only matching date batches; a new purchase must not renew older stock.
-  if (same.qty != null && item.qty != null && (same.unit || '') === (item.unit || '')) same.qty = Math.round((same.qty + item.qty) * 100) / 100;
-  else if (item.qty != null) Object.assign(same, { qty: item.qty, unit: item.unit, unitText: item.unitText });
+  if (same.qty != null && item.qty != null && (same.unit || '') === (item.unit || '')) same.qty = Math.round((same.qty + item.qty) * 1e9) / 1e9;
+
 }
 
 export function addPantryText(text, location = null) {
@@ -235,6 +236,54 @@ export function addPantryText(text, location = null) {
   }
   save();
   return n;
+}
+
+
+export function addReviewedReceipt(rows, groceryIds = []) {
+  if (!Array.isArray(rows) || !rows.length || rows.some(r => !String(r.name || '').trim() ||
+    (r.qty != null && (!Number.isFinite(r.qty) || r.qty <= 0)) || (r.unit && !UNITS[r.unit]))) return false;
+  const beforePantry = state.pantry;
+  const beforeGroceries = state.groceries;
+  const now = new Date();
+  const items = rows.map(r => {
+    const name = String(r.name).trim();
+    const location = LOCATIONS.some(l => l.id === r.location) ? r.location : guessLocation(name);
+    return {id:uid('k'), name, key:normalizeName(name), qty:r.qty == null ? null : +r.qty,
+      unit:r.unit || null, unitText:r.unit ? UNITS[r.unit].label : '', location, added:now.getTime(),
+      useBy:estimateUseBy(name, location, now)};
+  });
+  state.pantry = [...beforePantry,...items];
+  state.groceries = state.groceries.filter(g => !(g.checked && groceryIds.includes(g.id)));
+  if (!save()) { state.pantry=beforePantry; state.groceries=beforeGroceries; return false; }
+  return items.length;
+}
+
+// The review and the actual write share the same calculation. A session ID
+// prevents a double-click or repeated confirmation from subtracting twice.
+export function recordCook(id, needs, edits, eventId, expectedChanges, {logOnly=false,stockOnly=false} = {}) {
+  const r = getRecipe(id);
+  if (!r || !eventId || (r.cookEventIds || []).includes(eventId)) return {ok:false, reason:'already'};
+  const preview = logOnly ? {changes:[], rows:[]} : planConsumption(needs, availableStock(state.pantry), edits);
+  if (!logOnly && JSON.stringify(preview.changes) !== JSON.stringify(expectedChanges)) return {ok:false, reason:'changed'};
+  const before = state.pantry;
+  const prior = {cookedCount:r.cookedCount, lastCooked:r.lastCooked, cookEventIds:r.cookEventIds};
+  const changes = new Map(preview.changes.map(c=>[c.id,c]));
+  state.pantry = before.map(it=>changes.has(it.id) ? {...it,qty:changes.get(it.id).after} : it);
+  const after = new Map(preview.changes.map(c=>[c.id,JSON.stringify(state.pantry.find(i=>i.id===c.id))]));
+  if (!stockOnly) {r.cookedCount = (r.cookedCount || 0) + 1; r.lastCooked = Date.now();}
+  r.cookEventIds = [...(r.cookEventIds || []).slice(-49),eventId];
+  const recordedCount = r.cookedCount;
+  if (!save()) { state.pantry=before; Object.assign(r,prior); return {ok:false,reason:'storage'}; }
+  return {ok:true, changed:changes.size, undo:() => {
+    // Don't overwrite a later edit or cook.
+    if (r.cookedCount !== recordedCount || (r.cookEventIds || []).at(-1) !== eventId ||
+      preview.changes.some(c=>JSON.stringify(state.pantry.find(i=>i.id===c.id))!==after.get(c.id))) return false;
+    const current = state.pantry; const cur = {cookedCount:r.cookedCount,lastCooked:r.lastCooked,cookEventIds:r.cookEventIds};
+    state.pantry = current.map(it=>changes.has(it.id) ? before.find(x=>x.id===it.id) : it);
+    Object.assign(r,prior);
+    if (!save()) {state.pantry=current; Object.assign(r,cur); return false;}
+    return true;
+  }};
 }
 
 export function updatePantryItem(id, patch) {
