@@ -2,6 +2,8 @@
 // Pure functions (no DOM) so they can be unit tested. Suggestions are rule-based.
 import { parseIngredient, normalizeName, categorize, uid } from './parse.js';
 
+import { availableAmount, recipeNeeds } from './inventory.js';
+
 export const LOCATIONS = [
   { id: 'fridge', label: 'Fridge', emoji: '🧊' },
   { id: 'freezer', label: 'Freezer', emoji: '❄️' },
@@ -12,6 +14,7 @@ export const LOCATIONS = [
 // Order matters: the first match wins, so specific items ("chicken broth", "peanut butter",
 // "eggplant") come before general ones ("chicken", "butter", "egg").
 const SHELF = [
+  { kw: ['dried parsley', 'parsley flakes', 'dried thyme', 'thyme leaves', 'dried basil', 'dried oregano', 'dried herbs', 'ground spices'], loc: 'pantry', days: { pantry: 365 } },
   { kw: ['frozen', 'ice cream'], loc: 'freezer', days: { freezer: 180, fridge: 2 } },
   { kw: ['leftover', 'cooked'], loc: 'fridge', days: { fridge: 4, freezer: 90 } },
   { kw: ['canned soup', 'can of soup', 'canned stew', 'can of stew'], loc: 'pantry', days: { pantry: 365, fridge: 4 } },
@@ -88,7 +91,7 @@ export function needsDateReview(it, today = new Date()) {
 }
 
 export function availableStock(pantry, today = new Date()) {
-  return pantry.filter((it) => !needsDateReview(it, today));
+  return pantry.filter((it) => !needsDateReview(it, today) && !(Number.isFinite(it.qty) && it.qty <= 0));
 }
 
 export function makePantryItem(line, location = null, from = new Date()) {
@@ -135,8 +138,7 @@ export function covers(itemKey, ingredientKey) {
 }
 
 function ingredientsOf(recipe) {
-  return (recipe.ingredients || []).map(parseIngredient).filter((p) => !p.isHeader && p.name)
-    .map((p) => ({ line: p.raw, key: normalizeName(p.name) })).filter((i) => i.key);
+  return recipeNeeds(recipe).map(p => ({...p,key:normalizeName(p.name)})).filter(p=>p.key);
 }
 
 export function matchRecipe(recipe, pantry, { assumeBasics = true, today = new Date() } = {}) {
@@ -145,7 +147,11 @@ export function matchRecipe(recipe, pantry, { assumeBasics = true, today = new D
   const missing = [];
   const usesSoon = new Set();
   for (const ing of ingredientsOf(recipe)) {
-    const hit = items.find((it) => covers(it.key, ing.key));
+    let hit = items.find((it) => covers(it.key, ing.key));
+    if (ing.qty != null) {
+      const measured = availableAmount(items, ing);
+      if (measured.known && !measured.unknown && measured.qty + 1e-7 < ing.qty) hit = null;
+    }
     // A recorded past-date staple should not be silently assumed available.
     if (assumeBasics && isBasic(ing.key) && (hit || !pantry.some((it) => covers(it.key || normalizeName(it.name), ing.key)))) continue;
     if (hit) {
@@ -241,7 +247,7 @@ export function useItUpTip(name) {
 
 // Items within their recorded date, soonest first. Past dates have a separate review list.
 export function useSoon(pantry, { within = 3, today = new Date() } = {}) {
-  return pantry
+  return availableStock(pantry,today)
     .map((it) => ({ ...it, left: daysLeft(it.useBy, today) }))
     .filter((it) => it.left != null && it.left >= 0 && it.left <= within)
     .sort((a, b) => a.left - b.left);

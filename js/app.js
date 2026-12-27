@@ -6,6 +6,8 @@ import { forgetVideoKey } from './video-key.js';
 import { videoPanel } from './video-ui.js';
 import { SAMPLE_RECIPES, DISCOVER_CATEGORIES } from './samples.js';
 import * as K from './kitchen.js';
+import * as I from './inventory.js';
+import {openReceiptSheet} from './receipt-ui.js';
 import * as D from './discover.js';
 import { RECIPE_SITES, importFromUrl, searchRecipes, searchWeb, testServer, webSearchUrl, ocrImage, compressImage, ImportError } from './import.js';
 
@@ -478,8 +480,9 @@ function useBadge(it) {
 }
 
 function kitchenRow(it) {
-  const amount = P.groceryAmount(it);
-  return `<li class="kitem"><button class="ktext" data-action="kitchen-item" data-id="${it.id}"><span>${amount ? `<b>${esc(amount)}</b> ` : ''}${esc(it.name)}</span>${useBadge(it)}</button>
+  const amount = it.qty == null ? '' : I.amountText(it.qty, it.unit);
+  const secondary = I.labelVolume(it);
+  return `<li class="kitem"><button class="ktext" data-action="kitchen-item" data-id="${it.id}"><span>${amount ? `<b>${esc(amount)}</b> ` : ''}${esc(it.name)}${it.qty == null ? ' <small class="muted">amount unknown</small>' : ''}${secondary ? ` <small class="muted">${esc(secondary)}</small>` : ''}</span>${it.qty === 0 ? '<span class="use-badge bad">out of stock</span>' : useBadge(it)}</button>
     <button class="icon-btn sm ghost" data-action="kitchen-remove" data-id="${it.id}" aria-label="Used up ${esc(it.name)}">${icon('check')}</button></li>`;
 }
 
@@ -529,16 +532,23 @@ function kitchenItemSheet(id) {
   if (!it) return;
   let loc = it.location;
   let dateTouched = false;
+  let amountTouched = false;
   const s = openSheet(`
     <h2 class="sheet-title">${esc(it.name)}</h2>
     <form id="kiForm" class="stack">
-      <label class="field"><span>Amount</span><input id="kiAmt" value="${esc(P.groceryAmount(it))}" placeholder="e.g. 2 lb" autocomplete="off"></label>
+      <label class="field"><span>Food name</span><input id="kiName" required maxlength="120" value="${esc(it.name)}"></label>
+      <label class="field"><span>Amount remaining</span><input id="kiAmt" value="${esc(it.qty == null ? '' : I.amountText(it.qty,it.unit))}" placeholder="e.g. 20 tbsp or 12 oz" autocomplete="off"></label>
       <div class="field"><span>Where it is</span><div class="seg" id="kiLoc">${K.LOCATIONS.map((l) => `<button type="button" class="${l.id === loc ? 'on' : ''}" data-loc="${l.id}">${l.emoji} ${l.label.split(' ')[0]}</button>`).join('')}</div></div>
       <label class="field"><span>Use by <small>Estimate only. Refrigerated cooked leftovers: usually 3–4 days from cooking, not entry.</small></span><input id="kiDate" type="date" value="${esc(it.useBy || '')}"></label>
+      <details class="stock-convert" ${it.labelGrams && it.labelTsp ? 'open' : ''}><summary>Convert weight to spoon measurements (optional)</summary>
+        <p class="muted small">Use the serving size printed on this package. Example: if it says ¼ tsp (0.3 g), enter 0.25 teaspoons and 0.3 grams. This is label-based, not a universal conversion.</p>
+        <div class="stock-fields"><label class="field"><span>Teaspoons</span><input id="kiTsp" type="number" min="0.000001" step="any" inputmode="decimal" value="${esc(it.labelTsp ?? '')}"></label>
+        <label class="field"><span>Grams</span><input id="kiGrams" type="number" min="0.000001" step="any" inputmode="decimal" value="${esc(it.labelGrams ?? '')}"></label></div></details>
       <div class="sheet-actions"><button type="button" class="btn ghost" id="kiUsed">${icon('check')} Used it up</button><button class="btn primary">Save</button></div>
     </form>`);
   const date = s.el.querySelector('#kiDate');
   date.oninput = () => { dateTouched = true; };
+  s.el.querySelector('#kiAmt').oninput = () => { amountTouched = true; };
   s.el.querySelectorAll('[data-loc]').forEach((b) => {
     b.onclick = () => {
       loc = b.dataset.loc;
@@ -552,11 +562,114 @@ function kitchenItemSheet(id) {
   s.el.querySelector('#kiUsed').onclick = () => { s.close(); removeKitchenItem(id); };
   s.el.querySelector('#kiForm').onsubmit = (e) => {
     e.preventDefault();
+    const name = s.el.querySelector('#kiName').value.trim();
+    if (!name) {toast('Enter the food name');return;}
     const amt = s.el.querySelector('#kiAmt').value.trim();
-    const p = amt ? P.parseIngredient(`${amt} ${it.name}`) : { qty: null, unit: null, unitText: '' };
-    S.updatePantryItem(id, { qty: p.qty, unit: p.unit, unitText: p.unitText, location: loc, useBy: !dateTouched && K.needsDateReview(it) ? it.useBy : (date.value || null) });
+    const p = !amountTouched ? it : amt ? P.parseIngredient(`${amt} ingredient`) : { qty: null, unit: null, unitText: '' };
+    if (amountTouched && amt && (p.qty == null || p.qtyMax != null || p.name !== 'ingredient' || !Number.isFinite(p.qty) || p.qty < 0)) {
+      toast('Enter a measured amount such as 20 tbsp, 12 oz, or 6');
+      return;
+    }
+    const tsp = +s.el.querySelector('#kiTsp').value || null;
+    const grams = +s.el.querySelector('#kiGrams').value || null;
+    if (!!tsp !== !!grams || (tsp != null && (!Number.isFinite(tsp) || tsp <= 0 || !Number.isFinite(grams) || grams <= 0))) {
+      toast('Enter both label measurements, or leave both blank');
+      return;
+    }
+    S.updatePantryItem(id, { name,key:P.normalizeName(name), qty: p.qty, unit: p.unit, unitText: p.unitText, labelTsp:tsp, labelGrams:grams, location: loc, useBy: !dateTouched && K.needsDateReview(it) ? it.useBy : (date.value || null) });
     s.close();
   };
+}
+
+
+function purchasedStockSheet() {
+  const items = state.groceries.filter(g=>g.checked);
+  if (!items.length) {toast('Check off the groceries you bought first'); return;}
+  const s = openSheet(`<h2 class="sheet-title">Put away actual groceries</h2>
+    <p class="muted small">The shopping list is the recipe amount, not necessarily the package you bought. Enter the actual total amount purchased (e.g. 24 oz, 20 tbsp, 6). Leave blank to record stock with unknown amount.</p>
+    <form id="purchaseForm" class="stack">${items.map((g,i)=>`<div class="stock-review-row">
+      <label class="check-row"><input type="checkbox" data-pick="${i}" checked> <strong>${esc(g.name)}</strong></label>
+      <p class="muted small">Shopping list: ${esc(P.groceryAmount(g) || 'No amount')}</p>
+      <label class="field"><span>Actual amount purchased</span><input data-amount="${i}" placeholder="e.g. 12 oz" autocomplete="off"></label>
+      <label class="field"><span>Storage</span><select data-storage="${i}">${K.LOCATIONS.map(l=>`<option value="${l.id}" ${K.guessLocation(g.name)===l.id?'selected':''}>${esc(l.label)}</option>`).join('')}</select></label>
+    </div>`).join('')}<button class="btn primary full">Add reviewed groceries</button></form>`,{className:'tall'});
+  s.el.querySelector('#purchaseForm').onsubmit = e => {
+    e.preventDefault();
+    const rows=[], ids=[];
+    for (let i=0;i<items.length;i++) {
+      if (!s.el.querySelector(`[data-pick="${i}"]`).checked) continue;
+      const amt=s.el.querySelector(`[data-amount="${i}"]`).value.trim();
+      const p=amt ? P.parseIngredient(amt+' ingredient') : {qty:null,unit:null};
+      if (amt && (!(p.qty>0) || !Number.isFinite(p.qty) || p.qtyMax!=null || p.name!=='ingredient')) {toast('Check the actual amount for '+items[i].name); return;}
+      rows.push({name:items[i].name,qty:p.qty,unit:p.unit,location:s.el.querySelector(`[data-storage="${i}"]`).value}); ids.push(items[i].id);
+    }
+    if (!rows.length) {toast('Select at least one grocery');return;}
+    const n=S.addReviewedReceipt(rows,ids);
+    if (n===false) {toast('Could not save groceries. Nothing was changed.');return;}
+    s.close();toast(`Added ${n} reviewed groceries`,{action:'View',onAction:()=>go('#/kitchen')});
+  };
+}
+
+function cookInventorySheet(recipe,factor) {
+  const needs=I.recipeNeeds(recipe,factor);
+  const eventId=P.uid('cook');
+  const stock=()=>K.availableStock(state.pantry);
+  const s=openSheet(`<h2 class="sheet-title">Update kitchen after cooking</h2>
+    <p><strong>${esc(recipe.title)}</strong> · ${esc(I.amountText((recipe.servings || 1)*factor,null))} ${recipe.servings?'servings':'batches'}</p>
+    <p class="muted small">Check the actual amount used. Only measured, matching stock is subtracted; uncertain amounts or unmatched foods are not guessed. Select another item if you used a substitute.</p>
+    <form id="cookStockForm" class="stack">
+    ${needs.map(n=>`<div class="stock-review-row" data-row="${n.index}">
+      <label class="check-row"><input type="checkbox" data-deduct checked> <strong>${esc(n.name)}</strong></label>
+      <p class="muted small">${esc(n.line)}</p>
+      <div class="stock-fields"><label class="field"><span>Actually used</span><input type="number" min="0" step="any" inputmode="decimal" data-qty value="${esc(n.qty ?? '')}" placeholder="Unmeasured"></label>
+      <label class="field"><span>Unit</span><select data-unit>${I.unitChoices.map(u=>`<option value="${u.value}" ${(n.unit||'')===u.value?'selected':''}>${esc(u.label)}</option>`).join('')}</select></label></div>
+      <label class="field"><span>Stock used</span><select data-item><option value="">Match ingredient automatically</option>${stock().map(it=>`<option value="${esc(it.id)}">${esc(it.name)} · ${esc(I.amountText(it.qty,it.unit))}${it.useBy?' · '+esc(it.useBy):''}</option>`).join('')}</select></label>
+      <div class="stock-result" data-result></div></div>`).join('')}
+      ${recipe.cookedCount ? '<label class="check-row"><input id="stockOnly" type="checkbox"> I already logged this cook; update stock only</label>' : ''}
+      <p class="muted small" id="stockCount"></p>
+      <button class="btn primary full" id="cookStockSave">Confirm &amp; update kitchen</button>
+      <button type="button" class="btn ghost full" id="cookLogOnly">Log cook without changing stock</button>
+    </form>`,{className:'tall'});
+  let preview;
+  function read() {
+    return Object.fromEntries([...s.el.querySelectorAll('[data-row]')].map(el=>{
+      const amount=el.querySelector('[data-qty]').value;
+      return [el.dataset.row,{qty:amount===''?null:Number(amount),unit:el.querySelector('[data-unit]').value,
+        itemId:el.querySelector('[data-item]').value,skip:!el.querySelector('[data-deduct]').checked}];
+    }));
+  }
+  function recalc() {
+    preview=I.planConsumption(needs,stock(),read());
+    for(const row of preview.rows){
+      const target=s.el.querySelector(`[data-row="${row.index}"] [data-result]`);
+      const allocations=row.allocations.map(a=>`<div>${esc(a.name)}: −${esc(I.amountText(a.take,a.unit))} → <b>${esc(I.amountText(a.after,a.unit))} left</b>${a.labelBased?' (label estimate)':''}</div>`).join('');
+      target.innerHTML=`<div class="${row.status==='covered'?'stock-ok':'muted small'}">${esc(row.reason)}</div>${allocations}${row.missing>1e-7&&row.allocations.length?`<small>Not covered: ${esc(I.amountText(row.missing,row.unit))}</small>`:''}`;
+    }
+    s.el.querySelector('#stockCount').textContent=`${preview.changes.length} measured stock lot${preview.changes.length===1?'':'s'} will change. No negative amounts.`;
+  }
+  const form=s.el.querySelector('#cookStockForm');
+  form.addEventListener('input',recalc);
+  form.addEventListener('change',recalc);
+  recalc();
+  let saving=false;
+  function finish(logOnly) {
+    if (saving) return;
+    saving=true;
+    const stockOnly=Boolean(s.el.querySelector('#stockOnly')?.checked);
+    if (stockOnly && logOnly) {saving=false;toast('Nothing to update. Uncheck stock only to log the cook.');return;}
+    const result=S.recordCook(recipe.id,needs,read(),eventId,preview.changes,{logOnly,stockOnly});
+    if (!result.ok) {
+      saving=false;
+      if(result.reason==='changed'){recalc();toast('Stock changed. Review the updated amounts before confirming.');}
+      else toast(result.reason==='already'?'This cook is already recorded.':'Could not save. No stock was changed.');
+      return;
+    }
+    s.close();
+    toast(logOnly?'Cook logged — stock unchanged':`Kitchen updated: ${result.changed} stock lot${result.changed===1?'':'s'}`,
+      {action:'Undo',onAction:()=>toast(result.undo()?'Cook and stock update undone':'Stock changed again; undo unavailable')});
+  }
+  form.onsubmit=e=>{e.preventDefault();finish(false);};
+  s.el.querySelector('#cookLogOnly').onclick=()=>finish(true);
 }
 
 function removeKitchenItem(id) {
@@ -762,6 +875,7 @@ const VIEWS = {
         <input id="kadd" placeholder="Add what you have: 2 lb chicken, milk, eggs" autocomplete="off" enterkeyhint="done">
         <button class="btn primary sm" aria-label="Add">${icon('plus')}</button>
       </form>
+      <button class="btn soft full" data-action="receipt-stock">📷 Scan receipt / grocery order</button>
       <div class="seg sm kloc">${locSeg}</div>
       ${items.length ? `
         <div class="kitchen-actions">
@@ -1017,6 +1131,8 @@ function detail(r, { sample }) {
   const units = currentUnits();
   const parsed = r.ingredients.map(P.parseIngredient);
   const have = ui.have[key] || new Set();
+  const stockPreview = I.planConsumption(I.recipeNeeds(r,factor), K.availableStock(state.pantry));
+  const stockByIndex = new Map(stockPreview.rows.map(row=>[row.index,row]));
   const tab = ui.detailTab;
   const t = totalTime(r);
   const src = r.source || {};
@@ -1024,8 +1140,10 @@ function detail(r, { sample }) {
   const ingList = parsed.map((p, i) => {
     if (p.isHeader) return `<li class="ing-head">${esc(p.name)}</li>`;
     const d = P.displayIngredient(p, factor, units);
+    const balance = stockByIndex.get(i);
+    const stockHint = balance?.allocations?.length ? balance.allocations.map(a=>`${I.amountText(a.after,a.unit)} left after cooking${a.labelBased ? ' (label estimate)' : ''}`).join(' · ') : balance?.status === 'review' && state.pantry.length ? 'Check amount in My Kitchen' : '';
     return `<li class="ing ${have.has(i) ? 'have' : ''}" data-action="toggle-have" data-key="${key}" data-i="${i}">
-      <span class="tick">${icon('check')}</span><span class="ing-text">${d.amount ? `<b>${esc(d.amount)}</b> ` : ''}${esc(d.name)}${d.note ? `<span class="note">, ${esc(d.note)}</span>` : ''}</span></li>`;
+      <span class="tick">${icon('check')}</span><span class="ing-text">${d.amount ? `<b>${esc(d.amount)}</b> ` : ''}${esc(d.name)}${d.note ? `<span class="note">, ${esc(d.note)}</span>` : ''}${stockHint ? `<small class="stock-hint">${esc(stockHint)}</small>` : ''}</span></li>`;
   }).join('');
 
   let stepN = 0;
@@ -1060,7 +1178,7 @@ function detail(r, { sample }) {
     nutrition: nutHtml,
     notes: `<label class="field"><span>Your notes</span><textarea id="notes" rows="5" data-change="notes" data-id="${r.id}" placeholder="Swaps, tweaks, what the family thought…">${esc(r.notes || '')}</textarea></label>
       <div class="cook-log">${icon('flame')} Cooked ${r.cookedCount || 0} time${r.cookedCount === 1 ? '' : 's'}${r.lastCooked ? ` · last on ${fmtDay(new Date(r.lastCooked), { month: 'short', day: 'numeric' })}` : ''}</div>
-      <button class="btn soft full" data-action="mark-cooked" data-id="${r.id}">${icon('check')} I made this</button>`,
+      `,
   }[tab] || '';
 
   const stars = [1, 2, 3, 4, 5].map((n) => `<button class="star ${n <= (r.rating || 0) ? 'on' : ''}" ${sample ? 'disabled' : `data-action="rate" data-id="${r.id}" data-n="${n}"`} aria-label="${n} star">${icon('star')}</button>`).join('');
@@ -1100,6 +1218,7 @@ function detail(r, { sample }) {
           <button class="btn soft" data-action="recipe-cookbooks" data-id="${r.id}">${icon('folder')} Save to</button>
         </div>`}
       </div>
+      ${sample ? '' : `<button class="btn soft full" data-action="mark-cooked" data-id="${r.id}">${icon('check')} I made this · update kitchen</button>`}
       <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" class="${tab === k ? 'on' : ''}" data-action="detail-tab" data-tab="${k}">${l}</button>`).join('')}</div>
       <div class="tab-body">${tabBody}</div>
     </article>`;
@@ -2116,10 +2235,8 @@ const actions = {
     render();
     toast('Finding new picks…');
   },
-  'put-away'() {
-    const n = S.putAwayGroceries();
-    toast(`Put away ${n} item${n === 1 ? '' : 's'} in your kitchen`, { action: 'View', onAction: () => go('#/kitchen') });
-  },
+  'put-away'() { purchasedStockSheet(); },
+  'receipt-stock'() { openReceiptSheet({openSheet,onSave:rows=>S.addReviewedReceipt(rows),toast}); },
   'kitchen-loc'(el) { ui.kitchenLoc = el.dataset.loc; render(); },
   'kitchen-item'(el) { kitchenItemSheet(el.dataset.id); },
   'kitchen-remove'(el) { removeKitchenItem(el.dataset.id); },
@@ -2288,8 +2405,7 @@ const actions = {
   'dismiss-review'(el) { S.updateRecipe(el.dataset.id, { needsReview: false }); },
   'mark-cooked'(el) {
     const r = S.getRecipe(el.dataset.id);
-    S.updateRecipe(r.id, { cookedCount: (r.cookedCount || 0) + 1, lastCooked: Date.now() });
-    toast('Nice! Logged another cook 👩‍🍳');
+    if (r) cookInventorySheet(r,(ui.servings[r.id] ?? r.servings ?? 1)/(r.servings || 1));
   },
   cook(el) {
     const r = el.dataset.sample ? findSample(el.dataset.id) : S.getRecipe(el.dataset.id);
@@ -2301,10 +2417,10 @@ const actions = {
   'cook-close'() { closeCook(); },
   'cook-ings'() { cook.showIngs = !cook.showIngs; renderCook(); },
   'cook-finish'() {
-    const r = S.getRecipe(cook.recipe.id);
-    if (r) S.updateRecipe(r.id, { cookedCount: (r.cookedCount || 0) + 1, lastCooked: Date.now() });
+    if (!cook) return;
+    const r = S.getRecipe(cook.recipe.id), factor = cook.factor;
     closeCook();
-    toast('Logged! Enjoy your meal 🍽️');
+    if (r) whenHistorySettled(() => cookInventorySheet(r,factor));
   },
   timer(el) { startTimer(+el.dataset.seconds, el.dataset.label, el.dataset.recipe); },
   'timer-pause'(el) {
