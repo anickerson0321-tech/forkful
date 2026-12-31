@@ -395,7 +395,7 @@ function recipeCard(r, { sample = false } = {}) {
     : `<button class="card-fab ${r.favorite ? 'on fav' : ''}" data-action="fav" data-id="${r.id}" aria-label="Favorite">${icon('heart')}</button>`;
   return `<a class="rcard" href="${href}">
     <div class="rcard-media">${thumb(r)}${corner}${t ? `<span class="time-pill">${icon('clock')}${P.formatMinutes(t)}</span>` : ''}</div>
-    <div class="rcard-body"><h3>${esc(r.title)}</h3><p>${esc(sourceLabel(r) || `${r.ingredients.length} ingredients`)}</p></div>
+    <div class="rcard-body"><h3>${esc(r.title)}</h3><p>${esc(r.savedLinkOnly ? 'Saved link · recipe needed' : sourceLabel(r) || `${r.ingredients.length} ingredients`)}</p></div>
   </a>`;
 }
 
@@ -436,7 +436,7 @@ function recipeHref(r) {
 
 // Recipes "What can I make?" and plan suggestions choose from: yours, Forkful's and Discover's.
 function kitchenCandidates() {
-  const mine = state.recipes;
+  const mine = state.recipes.filter(r => !r.savedLinkOnly);
   const titles = new Set(mine.map((r) => r.title.toLowerCase()));
   const others = [...SAMPLE_RECIPES, ...D.cachedRecipes(), ...D.cachedMeals()]
     .filter((r) => !titles.has(r.title.toLowerCase()) && !mine.some((x) => x.sampleId === r.id));
@@ -1053,7 +1053,7 @@ const VIEWS = {
       const items = list.map((e) => {
         const rec = e.recipeId ? S.getRecipe(e.recipeId) : null;
         const title = rec ? rec.title : e.title || 'Removed recipe';
-        const body = `${rec ? thumb(rec, 'mini') : `<div class="thumb mini note-thumb">📝</div>`}<div class="plan-text"><span class="meal-tag ${e.meal}">${e.meal}</span><strong>${esc(title)}</strong>${rec && e.servings ? `<small>${e.servings} ${(rec.fromVideo || rec.linkedRecipe || rec.captionReview) && !rec.servings ? (e.servings === 1 ? 'batch' : 'batches') : 'servings'}</small>` : ''}</div>`;
+        const body = `${rec ? thumb(rec, 'mini') : `<div class="thumb mini note-thumb">📝</div>`}<div class="plan-text"><span class="meal-tag ${e.meal}">${e.meal}</span><strong>${esc(title)}</strong>${rec && e.servings ? `<small>${e.servings} ${(rec.fromVideo || rec.linkedRecipe || rec.captionReview || rec.textReview) && !rec.servings ? (e.servings === 1 ? 'batch' : 'batches') : 'servings'}</small>` : ''}</div>`;
         return `<div class="plan-item">${rec ? `<a href="#/recipe/${rec.id}" class="plan-link">${body}</a>` : `<div class="plan-link">${body}</div>`}
           <button class="icon-btn sm" data-action="plan-item-menu" data-date="${key}" data-id="${e.id}" aria-label="Options">${icon('more')}</button></div>`;
       }).join('');
@@ -1182,7 +1182,7 @@ function notFound() {
 
 function detail(r, { sample }) {
   const key = r.id;
-  const batch = (r.fromVideo || r.linkedRecipe || r.captionReview) && !r.servings;
+  const batch = (r.fromVideo || r.linkedRecipe || r.captionReview || r.textReview) && !r.servings;
   const baseServ = r.servings || 1;
   const serv = ui.servings[key] ?? baseServ;
   const factor = serv / baseServ;
@@ -1260,13 +1260,16 @@ function detail(r, { sample }) {
       <div class="stars">${stars}</div>
       ${r.description ? `<p class="desc">${esc(r.description)}</p>` : ''}
       ${r.tags?.length ? `<div class="tags">${r.tags.map((x) => `<button class="tag" data-action="tag-search" data-tag="${esc(x)}">#${esc(x)}</button>`).join('')}</div>` : ''}
+      ${r.transcriptDraft ? '<p class="muted small">Spoken transcript draft · check uncertain amounts and times against the source.</p>' : ''}
+      ${r.yieldText ? `<p class="muted small">Source yield: ${esc(r.yieldText)}</p>` : ''}
+      ${r.savedLinkOnly ? `<div class="video-review"><strong>Saved link only</strong><p>The recipe hasn't been recovered. Open the source above or edit this entry to add ingredients and steps.</p><a class="btn soft full" href="#/edit/${r.id}">Add recipe details</a></div>` : ''}
       <div class="facts">
         <div><span>Prep</span><b>${r.prepTime ? P.formatMinutes(r.prepTime) : '–'}</b></div>
         <div><span>Cook</span><b>${r.cookTime ? P.formatMinutes(r.cookTime) : '–'}</b></div>
         <div><span>Total</span><b>${t ? P.formatMinutes(t) : '–'}</b></div>
-        <div><span>Serves</span><b>${batch ? '–' : baseServ}</b></div>
+        <div><span>${batch ? 'Batch' : 'Serves'}</span><b>${batch ? '1' : baseServ}</b></div>
       </div>
-      <div class="cta">
+      ${r.savedLinkOnly ? '' : `<div class="cta">
         ${sample ? `<button class="btn primary" data-action="save-sample" data-id="${r.id}" data-open="1">${icon('bookmark')} Save recipe</button>` : ''}
         <button class="btn ${sample ? 'soft' : 'primary'}" data-action="cook" data-id="${r.id}" data-sample="${sample ? 1 : ''}" ${r.instructions.length ? '' : 'disabled'}>${icon('play')} Start cooking</button>
         <button class="btn soft" data-action="ready-by" data-id="${esc(r.id)}">${icon('timer')} Ready by${r.schedule?.active && r.schedule.ready > Date.now() ? ' · ' + esc(mealTime(r.schedule.ready)) : ''}</button>
@@ -1276,7 +1279,7 @@ function detail(r, { sample }) {
           <button class="btn soft" data-action="recipe-cookbooks" data-id="${r.id}">${icon('folder')} Save to</button>
         </div>`}
       </div>
-      ${sample ? '' : `<button class="btn soft full" data-action="mark-cooked" data-id="${r.id}">${icon('check')} I made this · update kitchen</button>`}
+      ${sample ? '' : `<button class="btn soft full" data-action="mark-cooked" data-id="${r.id}">${icon('check')} I made this · update kitchen</button>`}`}
       <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" class="${tab === k ? 'on' : ''}" data-action="detail-tab" data-tab="${k}">${l}</button>`).join('')}</div>
       <div class="tab-body">${tabBody}</div>
     </article>`;
@@ -1306,6 +1309,7 @@ function editForm(r, isNew) {
         <div class="topbar-title center"><h1 class="sm">${isNew ? (ui.draft ? 'Review recipe' : 'New recipe') : 'Edit recipe'}</h1></div>
         <button class="btn primary sm">Save</button>
       </header>
+      ${r.textReview && isNew ? `<div class="video-review"><strong>${r.transcriptDraft ? 'Spoken transcript draft' : 'Pasted recipe draft'}</strong><p>Review ingredients, quantities and instructions before saving. Missing amounts and cooking details are not guessed.</p>${r.servings ? '' : '<p>People served is unknown. Leave Servings blank to save one batch.</p>'}</div>` : ''}
       ${r.captionReview && isNew ? `<div class="video-review"><strong>Written description draft</strong><p>Review the ingredients, quantities and instructions recovered from the creator’s description. The video itself was not analyzed. Fill any missing details before cooking.</p>${r.servings ? '' : '<p>Serving count unknown. Leave blank to save one batch.</p>'}</div>` : ''}
       ${r.linkedRecipe && isNew ? `<div class="video-review"><strong>Creator-linked written recipe</strong><p>This is from the creator’s recipe page, not video analysis. Review the recipe before saving.</p>${r.servings ? '' : '<p>Serving count unknown. Leave blank to save one batch.</p>'}</div>` : ''}
       ${r.fromVideo && isNew ? `<div class="video-review">
@@ -1325,6 +1329,7 @@ function editForm(r, isNew) {
       </div>
       <label class="field"><span>Title</span><input name="title" required maxlength="120" value="${esc(r.title)}" placeholder="e.g. Grandma's lasagna"></label>
       <label class="field"><span>Description</span><textarea name="description" rows="2" placeholder="What makes it great?">${esc(r.description || '')}</textarea></label>
+      ${r.yieldText ? `<label class="field"><span>Source yield <small>as written, not necessarily people served</small></span><input name="yieldText" maxlength="200" value="${esc(r.yieldText)}"></label>` : ''}
       <div class="row3">
         <label class="field"><span>Servings</span><input name="servings" type="number" min="1" max="100" inputmode="numeric" value="${esc(r.servings || '')}"></label>
         <label class="field"><span>Prep (min)</span><input name="prepTime" type="number" min="0" inputmode="numeric" value="${esc(r.prepTime ?? '')}"></label>
@@ -1355,7 +1360,7 @@ function collectForm(form, base) {
     title: String(fd.get('title')).trim(),
     description: String(fd.get('description') || '').trim(),
     image: String(fd.get('image') || ''),
-    servings: num(fd.get('servings')) || ((base.fromVideo || base.linkedRecipe || base.captionReview) ? null : 1),
+    servings: num(fd.get('servings')) || ((base.fromVideo || base.linkedRecipe || base.captionReview || base.textReview) ? null : 1),
     prepTime: num(fd.get('prepTime')),
     cookTime: num(fd.get('cookTime')),
     ingredients: lines(fd.get('ingredients')),
@@ -1363,6 +1368,8 @@ function collectForm(form, base) {
     tags: String(fd.get('tags') || '').split(',').map((t) => t.trim().replace(/^#/, '').toLowerCase()).filter(Boolean),
     cookbookIds,
     notes: String(fd.get('notes') || '').trim(),
+    yieldText: String(fd.get('yieldText') ?? base.yieldText ?? '').trim(),
+    savedLinkOnly: !!base.savedLinkOnly && !(lines(fd.get('ingredients')).length && lines(fd.get('instructions')).length),
     source: { ...(base.source || {}), url, platform, name: url && base.source?.url !== url ? P.hostFromUrl(url) : base.source?.name || '' },
     needsReview: false,
   };
@@ -1399,8 +1406,8 @@ function importSheet(mode = 'menu', prefill = {}) {
       const url = clip.match(/https?:\/\/\S+/)?.[0];
       // A short text with a link is a shared link; a long text is a caption (even if it has a link in it).
       const watch = videoLink(clip);
-      if (watch && clip.length < (url || watch).length + 120) link(watch, true);
-      else if (url && clip.length < url.length + 120) link(url, true);
+      if (watch && !P.sharedRecipeIsText(clip)) link(watch, true);
+      else if (url && !P.sharedRecipeIsText(clip)) link(url, true);
       else text(clip);
     });
   };
@@ -1482,6 +1489,7 @@ function importSheet(mode = 'menu', prefill = {}) {
         status.innerHTML = `<div class="error">${esc(err.message || 'Import failed')}</div>
           <div class="stack">
             ${watch && partial.title ? `<strong>Found: ${esc(partial.title)}</strong>` : ''}
+            ${watch ? `<button type="button" class="btn soft full" id="saveShortLink">${icon('bookmark')} Save this Short for later</button>` : ''}
             ${social || partial.source?.platform === 'tiktok' ? `<button type="button" class="btn primary full" id="toVideo">${icon('play')} Choose a saved video file</button>` : ''}
             ${watch ? '<p class="muted small">YouTube shared a link, not the actual video file. Choose a clip you have access to for private, on-device text and speech reading.</p><button type="button" class="btn ghost full" id="toCloud">Optional Gemini analysis (developer)</button>' : ''}
             ${partial.caption ? `<button type="button" class="btn soft full" id="toCaption">${icon('text')} ${watch ? 'Review recovered description' : 'Use the caption we found'}</button>` : ''}
@@ -1495,6 +1503,15 @@ function importSheet(mode = 'menu', prefill = {}) {
         btn.hidden = true;
         const origin = partial.source?.url || input.value;
         const extra = { source: partial.source, image: partial.image || '', title: partial.title || '' };
+        s.el.querySelector('#saveShortLink')?.addEventListener('click', () => {
+          const existing = state.recipes.find(r => r.savedLinkOnly && videoLink(r.source?.url) === watch);
+          const saved = existing || S.saveRecipe({ ...S.emptyRecipe(), title: partial.title || 'Saved YouTube Short',
+            source: { url: watch, platform: 'youtube', name: partial.source?.name || 'YouTube' },
+            servings: null, textReview: true, savedLinkOnly: true, notes: 'Saved for later; the video recipe was not recovered.' });
+          s.close();
+          go(`#/recipe/${saved.id}`);
+          toast('Short saved for later');
+        });
         s.el.querySelector('#toVideo')?.addEventListener('click', () => video({ url: watch }));
         s.el.querySelector('#toCloud')?.addEventListener('click', () => video({ url: watch, cloud: true }));
         s.el.querySelector('#toSearch').onclick = () => search(partial.query || partial.title || '', origin);
@@ -1677,7 +1694,9 @@ function importSheet(mode = 'menu', prefill = {}) {
         toast('Couldn\'t spot ingredients — fill them in below');
         return;
       }
-      finishImport(parsed);
+      s.close();
+      ui.draft = parsed;
+      go('#/edit/new');
     };
     setTimeout(() => ta.focus(), 250);
   };
@@ -1721,7 +1740,9 @@ function importSheet(mode = 'menu', prefill = {}) {
           toast('We read the text but couldn\'t split it — tidy it up below');
           return;
         }
-        finishImport(parsed);
+        s.close();
+        ui.draft = parsed;
+        go('#/edit/new');
       } catch (err) {
         status.innerHTML = `<div class="error">${esc(err.message || 'Scan failed')}</div>`;
       }
@@ -1735,7 +1756,7 @@ function importSheet(mode = 'menu', prefill = {}) {
     if (m === 'video') video(prefill);
     else if (m === 'link') link(prefill.url || '', !!prefill.autostart);
     else if (m === 'search') search(prefill.query || '');
-    else if (m === 'text') text(prefill.text || '');
+    else if (m === 'text') text(prefill.text || '', prefill.partial || {});
     else if (m === 'scan') scan(prefill.file || null);
     else if (m === 'manual') { s.close(); ui.draft = null; go('#/edit/new'); }
     else menu();
@@ -1745,20 +1766,23 @@ function importSheet(mode = 'menu', prefill = {}) {
 
 function parseInto(text, partial = {}) {
   if (!text || !text.trim()) return null;
-  const p = P.parseRecipeText(text);
+  const p = P.reviewTextRecipe(text, partial.source);
   return {
     ...S.emptyRecipe(),
     title: p.title || partial.title || 'Untitled recipe',
     description: p.description,
     image: partial.image || '',
-    servings: p.servings || 2,
+    servings: p.servings,
+    yieldText: p.yieldText,
+    textReview: true,
+    transcriptDraft: p.transcriptDraft,
     prepTime: p.prepTime,
     cookTime: p.cookTime || (p.totalTime && p.prepTime ? p.totalTime - p.prepTime : p.totalTime) || null,
     ingredients: p.ingredients,
     instructions: p.instructions,
     tags: p.tags,
     notes: p.notes,
-    source: partial.source || { url: '', platform: 'text', name: '' },
+    source: p.source,
   };
 }
 
@@ -1777,7 +1801,7 @@ function planPickerSheet(date) {
   const s = openSheet('', { className: 'tall' });
   const d = fromYmd(date);
   const draw = () => {
-    const list = sortRecipes(filterRecipes(state.recipes, q), 'recent');
+    const list = sortRecipes(filterRecipes(state.recipes.filter(r => !r.savedLinkOnly), q), 'recent');
     s.set(`
       <h2 class="sheet-title">${fmtDay(d, { weekday: 'long', month: 'short', day: 'numeric' })}</h2>
       <div class="seg">${MEALS.map((m) => `<button class="${m === meal ? 'on' : ''}" data-meal="${m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join('')}</div>
@@ -1797,7 +1821,7 @@ function planPickerSheet(date) {
     s.el.querySelectorAll('[data-rid]').forEach((b) => {
       b.onclick = () => {
         const r = S.getRecipe(b.dataset.rid);
-        S.planAdd(date, { recipeId: r.id, meal, servings: r.servings });
+        S.planAdd(date, { recipeId: r.id, meal, servings: r.servings ?? 1 });
         s.close();
         toast(`Added to ${fmtDay(d, { weekday: 'long' })}`);
       };
@@ -1831,7 +1855,7 @@ function planRecipeSheet(recipe) {
     s.el.querySelectorAll('[data-meal]').forEach((b) => { b.onclick = () => { meal = b.dataset.meal; draw(); }; });
     s.el.querySelectorAll('[data-date]').forEach((b) => {
       b.onclick = () => {
-        const servings = ui.servings[recipe.id] ?? recipe.servings;
+        const servings = ui.servings[recipe.id] ?? recipe.servings ?? 1;
         S.planAdd(b.dataset.date, { recipeId: recipe.id, meal, servings });
         s.close();
         toast(`Planned for ${fmtDay(fromYmd(b.dataset.date), { weekday: 'long', month: 'short', day: 'numeric' })}`, { action: 'View', onAction: () => go('#/plan') });
@@ -2289,6 +2313,7 @@ function download(name, text, type = 'application/json') {
 const actions = {
   'ready-by'(el) { scheduleSheet(S.getRecipe(el.dataset.id) || findSample(el.dataset.id)); },
   back(el) {
+    if (route().name === 'edit' && ui.draft) ui.draft = null;
     if (navStack.length > 1) history.back();
     else replaceRoute(el.dataset.fallback || '#/recipes');
   },
@@ -2713,7 +2738,7 @@ async function takeSharedFromServiceWorker(id) {
 
 async function handleShareTarget() {
   const params = new URLSearchParams(location.search);
-  let shared = [params.get('url'), params.get('text'), params.get('title')].filter(Boolean).join(' ');
+  let shared = [params.get('title'), params.get('text'), params.get('url')].filter(Boolean).join('\n');
   const id = params.get('shared');
   if (!id && !shared && !params.has('video') && !params.has('shareError')) return;
   history.replaceState(null, '', location.pathname + location.hash);
@@ -2737,8 +2762,8 @@ async function handleShareTarget() {
   if (!shared) { toast('Nothing came through from that share — try again'); return; }
   const url = videoLink(shared) || shared.match(/https?:\/\/\S+/)?.[0];
   // A normal URL can be opened by any website. Shares only auto-start written import.
-  if (url) importSheet('link', { url, autostart: !!id || !videoLink(url) });
-  else importSheet('text', { text: shared });
+  if (url && ((!id && params.has('url') && !params.get('text')) || !P.sharedRecipeIsText(shared))) importSheet('link', { url, autostart: !!id || !videoLink(url) });
+  else importSheet('text', { text: !id && params.get('text') ? [params.get('title'), params.get('text')].filter(Boolean).join('\n') : shared, partial: { source: { url: params.get('source') || params.get('url') || '' } } });
 }
 
 applyTheme();
