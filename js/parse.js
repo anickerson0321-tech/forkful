@@ -562,6 +562,40 @@ export function parseRecipeText(input) {
   return recipe;
 }
 
+// A pasted recipe is a draft, not a verified serving count. Count people only
+// when a single, explicit serving figure is present; retain a literal item/range yield.
+export function reviewTextRecipe(input, source = {}) {
+  const text = String(input || '').replace(/\r/g, '');
+  const chunks = text.split(/\n|\|/).map(s => s.trim());
+  const yields = chunks.filter(s => /^(?:(?:serves?|servings?|yield[s]?|makes?|portions?)\s*[:–—-]?\s*(?:about\s+|approximately\s+)?\d|\d+\s*(?:servings?|portions?)\b)/i.test(stripEmoji(s)));
+  const counts = yields.map(s => {
+    const m = stripEmoji(s).match(/^(?:serves?\s*[:–—-]?\s*(\d+)\s*(?:people)?|(?:servings?|portions?)\s*[:–—-]?\s*(\d+)|(?:(?:yield[s]?|makes?)\s*[:–—-]?\s*)?(\d+)\s*(?:servings?|portions?))\s*[.!]?$/i);
+    const n = m ? Number(m[1] || m[2] || m[3]) : null;
+    return Number.isInteger(n) && n > 0 && n <= 100 ? n : null;
+  });
+  const servings = counts.length && counts[0] && counts.every(n => n === counts[0]) ? counts[0] : null;
+  const yieldText = [...new Set(yields)].join(' · ').slice(0, 200);
+  const explicitSource = text.match(/^\s*Source(?: link)?\s*:\s*(https?:\/\/[^\s<>"']+)\s*$/im)?.[1];
+  const shortId = text.match(/\bYouTube Short\s+([\w-]{11})(?![\w-])/i)?.[1];
+  const embedded = (text.match(/https?:\/\/[^\s<>"']+/gi) || []).find(u => youtubeVideoId(u));
+  let url = source.url || explicitSource || embedded || (shortId ? 'https://youtube.com/shorts/' + shortId : '');
+  try { const u = new URL(url); if (!/^https?:$/.test(u.protocol) || u.username || u.password) url = ''; }
+  catch { url = ''; }
+  const parsed = parseRecipeText(text.replace(/^\s*Source(?: link)?\s*:\s*https?:\/\/[^\s<>"']+\s*$/gim, ''));
+  const transcriptDraft = /\b(?:spoken (?:instructions|transcript)|video transcript)\b/i.test(text);
+  return { ...parsed, servings, yieldText, textReview: true, transcriptDraft,
+    source: url ? { ...source, url, platform: platformFromUrl(url), name: source.name || hostFromUrl(url) } : { ...source, url: '', platform: source.platform || 'text', name: source.name || '' } };
+}
+
+// Shared URLs still use the link importer; recipe text containing a URL
+// stays in text review. The explicit draft URL also carries optional provenance.
+export function sharedRecipeIsText(value) {
+  const text = String(value || '').trim();
+  const urls = text.match(/https?:\/\/[^\s<>"']+/gi) || [];
+  return !urls.length || /(?:^|\n)\s*(?:ingredients?|instructions?|directions?|method|steps?|notes?)\s*:/im.test(text)
+    || text.replace(/https?:\/\/[^\s<>"']+/gi, '').trim().length >= 120;
+}
+
 // ---------- HTML / schema.org parsing ----------
 
 function asArray(v) {
