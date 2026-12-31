@@ -783,15 +783,36 @@ function youtubeText(value) {
 }
 
 export function parseYouTubeCaption(caption, title = '') {
-  // A serving count written on the ingredient heading is metadata, not food.
-  const cleaned = String(caption || '').replace(/\r/g, '')
-    .replace(/^\s*ingredients?\s*:\s*(?:this\s+)?(?:makes?|serves?|yield|servings?)\s*[:\-]?\s*(\d+)\s*(?:meals?|servings?|portions?)?\s*$/gim, 'Ingredients:\n')
-    .replace(/^\s*(?:follow (?:me )?for more|save (?:this|for later)|(?:my )?cookbook (?:in|link in) (?:my )?bio)[^\n]*$/gim, '');
-  const servings = extractMeta(caption).servings;
+  // Preserve the creator's text; normalize common social formatting before parsing.
+  const raw = String(caption || '').replace(/\r/g, '');
+  const action = /^(?:(?:step\s*\d+|\d+[.)])\s*[:.)-]?\s*)?(?:preheat|heat|cook|bake|roast|air[ -]?fry|fry|boil|simmer|mix|stir|whisk|combine|add|pour|fold|spread|place|transfer|season|chop|dice|slice|top|drain|cover|serve)\b/i;
+  const heading = /^(?:ingredients?|ingredient list|what you(?:['’]ll)? need|you(?:['’]ll)? need)\s*[:：]?\s*$/i;
+  const steps = /^(?:directions?|instructions?|cooking instructions|method|steps?|preparation|how to make(?: it)?|to make)\s*[:：]?\s*$/i;
+  let ingredientSection = false, quantities = 0, startedSteps = false, inferred = false;
+  const lines = raw.split('\n').map((line) => {
+    if (/^\s*#[^\s]+(?:\s+#[^\s]+)*\s*$/.test(line)) return '';
+    let t = stripEmoji(line).replace(/^[*_~]+|[*_~]+$/g, '').replace(/^#{1,3}\s+/, '').trim();
+    if (/^(?:follow (?:me )?for more|save (?:this|for later)|(?:my )?cookbook (?:in|link in) (?:my )?bio|https?:\/\/|(?:full|written) recipe\s*:)/i.test(t)) return '';
+    t = t.replace(/^ingredients?\s*:\s*(?:this\s+)?(?:makes?|serves?|yield|servings?)\s*[:\-]?\s*\d+\s*(?:meals?|servings?|portions?)?\s*$/i, 'Ingredients:');
+    if (heading.test(t)) { ingredientSection = true; return 'Ingredients:'; }
+    if (steps.test(t)) { startedSteps = true; return 'Directions:'; }
+    // Only infer an unlabeled method after a measured list, not from teaser prose.
+    const q = parseIngredient(t);
+    if (!startedSteps && !action.test(t) && q.qty != null && q.name && t.length < 100 && !/\b(?:calories|kcal|cals|protein|carbs|servings|portions|minutes|hours)\b/i.test(t)) {
+      quantities++;
+      if (!ingredientSection && quantities === 1) { ingredientSection = true; inferred = true; return 'Ingredients:\n' + t; }
+    }
+    if (!startedSteps && ingredientSection && quantities >= 2 && action.test(t)) {
+      startedSteps = true; inferred = true; return 'Directions:\n' + t;
+    }
+    return t;
+  });
+  const cleaned = lines.join('\n');
+  const servings = extractMeta(raw).servings;
   const parsed = parseRecipeText([title, cleaned].filter(Boolean).join('\n'));
   if (title) parsed.title = title;
+  parsed.tags = extractHashtags(raw);
   if (servings) parsed.servings = servings;
-  // Tags such as #mac&cheese aren't cooking instructions.
   parsed.instructions = parsed.instructions.filter((line) => !/^#[^\s]+(?:\s+#[^\s]+)*$/.test(line));
   const preamble = cleaned.split(/\bingredients?\s*:/i)[0] || '';
   if (/\bper\s+(?:meal|serving|portion)\b/i.test(title + ' ' + preamble)) {
@@ -805,10 +826,10 @@ export function parseYouTubeCaption(caption, title = '') {
   // Only auto-save when both lists are actually present; a teaser/preview is
   // never treated as a recipe. Preserve any available caption for manual review.
   const ingredientRows = parsed.ingredients.filter((line) => !isHeaderLine(line));
-  const hasIngredientSection = /(?:^|\n)\s*(?:ingredients?|what you'll need|you'll need)\s*[:：]?\s*(?:\n|$)/i.test(cleaned);
-  const hasSteps = /(?:^|\n)\s*(?:(?:directions?|instructions?|method|steps?|how to make(?: it)?)\s*[:：]?|\d+[.)]\s+\S.*)/i.test(cleaned);
-  const complete = ingredientRows.length >= 2 && parsed.instructions.length > 0 && hasIngredientSection && hasSteps;
-  return { ...parsed, complete };
+  const hasIngredientSection = /(?:^|\n)\s*(?:ingredients?|ingredient list|what you(?:['’]ll)? need|you(?:['’]ll)? need)\s*[:：]/i.test(cleaned);
+  const hasSteps = /(?:^|\n)\s*(?:(?:directions?|instructions?|cooking instructions|method|steps?|preparation|how to make(?: it)?|to make)\s*[:：]?|\d+[.)]\s+\S.*)/i.test(cleaned);
+  const complete = ingredientRows.length >= 2 && parsed.instructions.length > 0 && hasIngredientSection && hasSteps && (!inferred || parsed.instructions.some((line) => action.test(line)));
+  return { ...parsed, complete, ...(inferred && complete ? { captionReview: true } : {}) };
 }
 
 // Only links that the verified video description explicitly labels as a recipe.
@@ -824,7 +845,10 @@ export function creatorRecipeLinks(caption) {
     for (const raw of text.match(/https:\/\/[^\s<>"']+/gi) || []) {
       try {
         const u = new URL(raw.replace(/[.,;!?\)\]}]+$/, ''));
-        if (u.username || u.password || u.port || u.search || !isLikelyRecipeUrl(u.href)) continue;
+        if (u.username || u.password || u.port || !isLikelyRecipeUrl(u.href)) continue;
+        // Strip only known advertising attribution; never forward unknown or secret query values.
+        if ([...u.searchParams.keys()].some(key => !/^(?:utm_(?:source|medium|campaign|content|term|id)|fbclid|gclid)$/i.test(key))) continue;
+        u.search = '';
         if (!/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/i.test(u.hostname) ||
             /\.(?:local|internal|test|localhost|example)$/i.test(u.hostname)) continue;
         if (/^(?:www\.)?(?:bit\.ly|tinyurl\.com|linktr\.ee|beacons\.ai|amzn\.to|t\.co|campsite\.bio)$/i.test(u.hostname)) continue;
@@ -842,7 +866,7 @@ export function creatorRecipeLinks(caption) {
 
 export function sameRecipeTitle(videoTitle, recipeTitle) {
   const words = (value) => new Set(String(value || '').toLowerCase()
-    .replace(/\([^)]*\)/g, '').replace(/[^a-z0-9]+/g, ' ').split(/\s+/)
+    .replace(/\([^)]*\)/g, '').replace(/#[^\s]+/g, '').replace(/[^a-z0-9]+/g, ' ').split(/\s+/)
     .filter((w) => w.length > 2 && !/^(?:the|and|with|recipe|easy|quick|best|homemade|shorts|viral|delicious|high|protein)$/.test(w)));
   const video = words(videoTitle), recipe = words(recipeTitle);
   const overlap = [...video].filter((w) => recipe.has(w)).length;
@@ -853,21 +877,27 @@ export function parseYouTubePage(html, id) {
   html = String(html || '');
   const player = youtubeObject(html, 'videoDetails');
   const endpoint = youtubeObject(html, 'currentVideoEndpoint');
+  const canonical = metaContent(html, 'og:url');
+  const canonicalLink = [...html.matchAll(/<link\b[^>]*>/gi)].find(([tag]) => /\brel=["']canonical["']/i.test(tag))?.[0] || '';
+  const canonicalHref = decodeEntities(canonicalLink.match(/\bhref=(["'])(.*?)\1/i)?.[2] || '');
+  const metaMatches = youtubeVideoId(canonical) === id || youtubeVideoId(canonicalHref) === id;
   // Failing closed avoids extracting a recipe from a recommended video or
   // consent page when a relay returns the wrong video.
-  if (!id || (player?.videoId !== id && endpoint?.watchEndpoint?.videoId !== id)) return null;
+  if (!id || (player?.videoId && player.videoId !== id) ||
+      (player?.videoId !== id && endpoint?.watchEndpoint?.videoId !== id && !metaMatches)) return null;
   const primary = youtubeObject(html, 'videoPrimaryInfoRenderer');
   const secondary = youtubeObject(html, 'videoSecondaryInfoRenderer');
   const panel = youtubeObject(html, 'expandableVideoDescriptionBodyRenderer');
   const title = player?.title || youtubeText(primary?.title) || metaContent(html, 'og:title') || metaContent(html, 'title');
   const author = player?.author || youtubeText(secondary?.owner?.videoOwnerRenderer?.title);
   const candidates = [player?.shortDescription, youtubeText(secondary?.attributedDescription),
-    youtubeText(secondary?.description), youtubeText(panel?.attributedDescriptionBodyText)]
+    youtubeText(secondary?.description), youtubeText(panel?.attributedDescriptionBodyText),
+    ...(metaMatches ? [metaContent(html, 'og:description'), metaContent(html, 'description')] : [])]
     .filter((x) => typeof x === 'string' && x.trim()).sort((a, b) => b.length - a.length);
   let partial = { title, author, caption: candidates[0] || '', recipeLinks: [...new Set(candidates.flatMap(creatorRecipeLinks))].slice(0, 2), image: 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg' };
   for (const caption of candidates) {
     const parsed = parseYouTubeCaption(caption, title);
-    if (parsed.complete) return { ...partial, ...parsed, caption };
+    if (parsed.complete && !/(?:…|\.\.\.)\s*$/.test(caption)) return { ...partial, ...parsed, caption };
   }
   return { ...partial, complete: false };
 }

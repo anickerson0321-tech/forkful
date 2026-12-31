@@ -80,6 +80,7 @@ The tests cover ingredient parsing, scaling, unit and temperature conversion, du
 
 - **Recipe pages with no structured data** are read from common recipe-card markup, and as a last resort through the `r.jina.ai` reader's text version of the page.
 - **Link imports need a relay for most sites.** Most sites don't allow a browser page on another domain to read them (CORS), so the app first tries a direct fetch. If that fails, it tries three free public services at the same time (`r.jina.ai`, `api.codetabs.com`, `api.allorigins.win`) and uses whichever answers first. These services only see the link being imported. You can turn this off under **Profile → Import helper**.
+- **YouTube Shorts** try the canonical watch description and, if needed, the public Shorts layout. A verified written recipe or recovered description is presented for review. If only a title is available, search results are labeled as similar recipes; the app cannot watch a URL on-device. The saved-clip reader remains private and no Gemini requests run automatically.
 - **Facebook and Instagram often hide posts from logged-out visitors**, and the public relays get the login page. The most reliable route for those is a screenshot of the caption. Setting up the optional import server (below) improves link imports.
 
 ## Optional: your own import server
