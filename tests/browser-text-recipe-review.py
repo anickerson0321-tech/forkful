@@ -68,6 +68,8 @@ with ThreadingHTTPServer(('127.0.0.1', 0), partial(SimpleHTTPRequestHandler, dir
         assert recipes()[0]['savedLinkOnly']
         assert recipes()[0]['source']['url'] == WATCH
         assert not page.get_by_role('button',name='Start cooking').count()
+        page.get_by_role('button',name='More',exact=True).click()
+        assert not page.get_by_role('button',name='Add to meal plan',exact=True).count()
         page.reload()
         page.get_by_text('Saved link only',exact=True).wait_for()
         assert not errors, errors

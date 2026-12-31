@@ -59,4 +59,9 @@ test('a saved one-batch draft scales grocery amounts only when a batch is intent
   S.state.groceries = [];
   assert.equal(S.addRecipeToGroceries({...saved,savedLinkOnly:true},4),0);
   assert.equal(S.state.groceries.length,0);
+  const bookmark = S.saveRecipe({...S.emptyRecipe(), title:'Saved Short', savedLinkOnly:true, servings:null});
+  S.planAdd('2027-01-01',{recipeId:bookmark.id,servings:1});
+  assert.equal(S.state.plan['2027-01-01'],undefined);
+  S.planAdd('2027-01-01',{recipeId:saved.id,servings:1});
+  assert.equal(S.state.plan['2027-01-01'][0].recipeId,saved.id);
 });

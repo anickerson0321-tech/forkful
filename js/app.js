@@ -1838,6 +1838,7 @@ function planPickerSheet(date) {
 }
 
 function planRecipeSheet(recipe) {
+  if (!recipe || recipe.savedLinkOnly) { toast('Add recipe details before planning this meal'); return; }
   let meal = defaultMeal();
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -2471,7 +2472,7 @@ const actions = {
     menuSheet([
       { icon: 'edit', label: 'Edit recipe', run: () => go(`#/edit/${r.id}`) },
       { icon: 'folder', label: 'Save to cookbook', run: () => recipeCookbooksSheet(r) },
-      { icon: 'calendar', label: 'Add to meal plan', run: () => planRecipeSheet(r) },
+      ...(r.savedLinkOnly ? [] : [{ icon: 'calendar', label: 'Add to meal plan', run: () => planRecipeSheet(r) }]),
       { icon: 'share', label: 'Share recipe', run: () => shareOrCopy(r.title, shareText(r)) },
       { icon: 'trash', label: 'Delete recipe', danger: true, run: () => actions['delete-recipe']({ dataset: { id: r.id } }) },
     ]);

@@ -145,6 +145,7 @@ export function toggleRecipeInCookbook(recipeId, cookbookId) {
 // ---------- Meal plan ----------
 
 export function planAdd(date, entry) {
+  if (entry.recipeId && getRecipe(entry.recipeId)?.savedLinkOnly) return;
   (state.plan[date] ||= []).push({ id: uid('p'), meal: 'dinner', servings: null, ...entry });
   save();
 }
