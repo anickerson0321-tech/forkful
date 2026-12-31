@@ -1053,7 +1053,7 @@ const VIEWS = {
       const items = list.map((e) => {
         const rec = e.recipeId ? S.getRecipe(e.recipeId) : null;
         const title = rec ? rec.title : e.title || 'Removed recipe';
-        const body = `${rec ? thumb(rec, 'mini') : `<div class="thumb mini note-thumb">📝</div>`}<div class="plan-text"><span class="meal-tag ${e.meal}">${e.meal}</span><strong>${esc(title)}</strong>${rec && e.servings ? `<small>${e.servings} ${(rec.fromVideo || rec.linkedRecipe) && !rec.servings ? (e.servings === 1 ? 'batch' : 'batches') : 'servings'}</small>` : ''}</div>`;
+        const body = `${rec ? thumb(rec, 'mini') : `<div class="thumb mini note-thumb">📝</div>`}<div class="plan-text"><span class="meal-tag ${e.meal}">${e.meal}</span><strong>${esc(title)}</strong>${rec && e.servings ? `<small>${e.servings} ${(rec.fromVideo || rec.linkedRecipe || rec.captionReview) && !rec.servings ? (e.servings === 1 ? 'batch' : 'batches') : 'servings'}</small>` : ''}</div>`;
         return `<div class="plan-item">${rec ? `<a href="#/recipe/${rec.id}" class="plan-link">${body}</a>` : `<div class="plan-link">${body}</div>`}
           <button class="icon-btn sm" data-action="plan-item-menu" data-date="${key}" data-id="${e.id}" aria-label="Options">${icon('more')}</button></div>`;
       }).join('');
@@ -1182,7 +1182,7 @@ function notFound() {
 
 function detail(r, { sample }) {
   const key = r.id;
-  const batch = (r.fromVideo || r.linkedRecipe) && !r.servings;
+  const batch = (r.fromVideo || r.linkedRecipe || r.captionReview) && !r.servings;
   const baseServ = r.servings || 1;
   const serv = ui.servings[key] ?? baseServ;
   const factor = serv / baseServ;
@@ -1306,6 +1306,7 @@ function editForm(r, isNew) {
         <div class="topbar-title center"><h1 class="sm">${isNew ? (ui.draft ? 'Review recipe' : 'New recipe') : 'Edit recipe'}</h1></div>
         <button class="btn primary sm">Save</button>
       </header>
+      ${r.captionReview && isNew ? `<div class="video-review"><strong>Written description draft</strong><p>Review the ingredients, quantities and instructions recovered from the creator’s description. The video itself was not analyzed. Fill any missing details before cooking.</p>${r.servings ? '' : '<p>Serving count unknown. Leave blank to save one batch.</p>'}</div>` : ''}
       ${r.linkedRecipe && isNew ? `<div class="video-review"><strong>Creator-linked written recipe</strong><p>This is from the creator’s recipe page, not video analysis. Review the recipe before saving.</p>${r.servings ? '' : '<p>Serving count unknown. Leave blank to save one batch.</p>'}</div>` : ''}
       ${r.fromVideo && isNew ? `<div class="video-review">
         <strong>${icon('play')} ${r.localVideo ? 'Local clip draft (text and speech)' : 'Recipe from video'}</strong>
@@ -1354,7 +1355,7 @@ function collectForm(form, base) {
     title: String(fd.get('title')).trim(),
     description: String(fd.get('description') || '').trim(),
     image: String(fd.get('image') || ''),
-    servings: num(fd.get('servings')) || ((base.fromVideo || base.linkedRecipe) ? null : 1),
+    servings: num(fd.get('servings')) || ((base.fromVideo || base.linkedRecipe || base.captionReview) ? null : 1),
     prepTime: num(fd.get('prepTime')),
     cookTime: num(fd.get('cookTime')),
     ingredients: lines(fd.get('ingredients')),
@@ -1465,7 +1466,7 @@ function importSheet(mode = 'menu', prefill = {}) {
       try {
         const data = await importFromUrl(watch || target, { useProxy: state.settings.useProxy !== false, server: state.settings.importServer || '' });
         if (active(id)) {
-          if (data.linkedRecipe) {
+          if (data.linkedRecipe || data.captionReview) {
             ui.draft = { ...S.emptyRecipe(), ...data };
             ui.detailTab = 'ingredients';
             s.close();
@@ -1480,24 +1481,33 @@ function importSheet(mode = 'menu', prefill = {}) {
         const log = partial.log || [];
         status.innerHTML = `<div class="error">${esc(err.message || 'Import failed')}</div>
           <div class="stack">
+            ${watch && partial.title ? `<strong>Found: ${esc(partial.title)}</strong>` : ''}
             ${social || partial.source?.platform === 'tiktok' ? `<button type="button" class="btn primary full" id="toVideo">${icon('play')} Choose a saved video file</button>` : ''}
             ${watch ? '<p class="muted small">YouTube shared a link, not the actual video file. Choose a clip you have access to for private, on-device text and speech reading.</p><button type="button" class="btn ghost full" id="toCloud">Optional Gemini analysis (developer)</button>' : ''}
-            ${partial.caption ? `<button type="button" class="btn soft full" id="toCaption">${icon('text')} Use the caption we found</button>` : ''}
+            ${partial.caption ? `<button type="button" class="btn soft full" id="toCaption">${icon('text')} ${watch ? 'Review recovered description' : 'Use the caption we found'}</button>` : ''}
             ${social ? `<button type="button" class="btn soft full" id="toScan">${icon('camera')} Scan a screenshot of the caption</button>
             <p class="muted small">Open the post or Short, expand its description, then copy the recipe or scan a screenshot of the written instructions.</p>` : ''}
-            <button type="button" class="btn ${social || partial.caption ? 'soft' : 'primary'} full" id="toSearch">${icon('search')} Find a matching recipe</button>
+            <button type="button" class="btn ${social || partial.caption ? 'soft' : 'primary'} full" id="toSearch">${icon('search')} ${watch ? 'Search for a similar written recipe' : 'Find a matching recipe'}</button>
             ${partial.caption ? '' : `<button type="button" class="btn soft full" id="toText">${icon('text')} Paste the caption instead</button>`}
             ${log.length ? `<details class="import-log"><summary>Details</summary><ol>${log.map((l) => `<li>${esc(l)}</li>`).join('')}</ol>
               <button type="button" class="btn ghost sm" id="copyLog">Copy details</button></details>` : ''}
           </div>`;
         btn.hidden = true;
         const origin = partial.source?.url || input.value;
-        const extra = { source: partial.source, image: partial.image || '' };
+        const extra = { source: partial.source, image: partial.image || '', title: partial.title || '' };
         s.el.querySelector('#toVideo')?.addEventListener('click', () => video({ url: watch }));
         s.el.querySelector('#toCloud')?.addEventListener('click', () => video({ url: watch, cloud: true }));
         s.el.querySelector('#toSearch').onclick = () => search(partial.query || partial.title || '', origin);
         s.el.querySelector('#toText')?.addEventListener('click', () => text('', extra));
-        s.el.querySelector('#toCaption')?.addEventListener('click', () => text(partial.caption, extra));
+        s.el.querySelector('#toCaption')?.addEventListener('click', () => {
+          if (!watch) return text(partial.caption, extra);
+          const parsed = P.parseYouTubeCaption(partial.caption, partial.title || '');
+          ui.draft = { ...S.emptyRecipe(), ...parsed, ...extra, title: partial.title || parsed.title || 'Recipe from Short',
+            servings: parsed.servings || null, captionReview: true,
+            notes: [parsed.notes, 'Incomplete written description; video not analyzed.'].filter(Boolean).join('\n') };
+          s.close();
+          go('#/edit/new');
+        });
         s.el.querySelector('#toScan')?.addEventListener('click', () => scan(null, extra));
         s.el.querySelector('#copyLog')?.addEventListener('click', async () => {
           const report = [`Link: ${origin}`, `Error: ${err.message}`, ...log.map((l, i) => `${i + 1}. ${l}`)].join('\n');

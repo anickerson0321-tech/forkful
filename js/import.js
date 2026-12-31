@@ -190,23 +190,30 @@ export async function importFromUrl(input, { useProxy = true, server = '' } = {}
     partial = { ...partial, image: 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg' };
     let result;
     const creatorLinks = new Set();
-    try {
-      await fetchPage(watch, ctx, 'YouTube full description', {
-        accept: (html) => {
-          const found = parseYouTubePage(html, id);
-          if (!found) return false;
-          for (const url of found.recipeLinks || []) creatorLinks.add(url);
-          if (found.title || (found.caption?.length || 0) > (partial.caption?.length || 0)) {
-            partial = { ...partial, title: found.title || partial.title, query: found.title || partial.query,
-              caption: (found.caption?.length || 0) > (partial.caption?.length || 0) ? found.caption : partial.caption };
-          }
-          if (!found.complete) return false;
-          result = found;
-          return true;
-        },
-      });
-      if (result) return finish(result, url, platform, result.author);
-    } catch { /* explain missing recipe instead of falling through to unrelated recommendations */ }
+    const readDescription = async (target, label) => {
+      try {
+        await fetchPage(target, ctx, label, {
+          accept: (html) => {
+            const found = parseYouTubePage(html, id);
+            if (!found) return false;
+            for (const url of found.recipeLinks || []) creatorLinks.add(url);
+            if (found.title || (found.caption?.length || 0) > (partial.caption?.length || 0)) {
+              partial = { ...partial, title: found.title || partial.title, query: found.title || partial.query,
+                caption: (found.caption?.length || 0) > (partial.caption?.length || 0) ? found.caption : partial.caption };
+            }
+            if (!found.complete) return false;
+            result = found;
+            return true;
+          },
+        });
+      } catch { /* retain verified partial metadata */ }
+    };
+    await readDescription(watch, 'YouTube full description');
+    if (!result && useProxy && !creatorLinks.size) {
+      // Some public readers only render the Shorts layout, not the watch layout.
+      await readDescription('https://www.youtube.com/shorts/' + id, 'YouTube Shorts description');
+    }
+    if (result) return { ...finish(result, url, platform, result.author), ...(result.captionReview ? { captionReview: true } : {}) };
     // A direct, explicitly labeled recipe-page link from the verified description
     // can be previewed without video inference, but only if its title agrees.
     for (const linked of [...creatorLinks].slice(0, 2)) {
@@ -224,6 +231,17 @@ export async function importFromUrl(input, { useProxy = true, server = '' } = {}
           notes: [recipe.notes, 'Written recipe linked in the creator’s video description. Video was not analyzed.', 'Original Short: ' + url].filter(Boolean).join('\n'),
         };
       } catch { /* not a matching complete written recipe; preserve original fallback */ }
+    }
+    // YouTube's public oEmbed provides the actual title even when no recipe
+    // description is available. It is metadata only, never a recipe.
+    if (!partial.title && useProxy) {
+      try {
+        const metadata = await (await fetchWithTimeout('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent(watch), 5000)).json();
+        if (metadata?.provider_name === 'YouTube' && typeof metadata.title === 'string' && metadata.title.trim()) {
+          partial = { ...partial, title: metadata.title, query: metadata.title, source: { ...partial.source, name: metadata.author_name || 'YouTube' } };
+          ctx.log.push('Found video title through YouTube metadata; no recipe text available');
+        }
+      } catch { ctx.log.push('YouTube public title metadata unavailable'); }
     }
     throw new ImportError(partial.caption
       ? 'The description is incomplete and no matching written recipe was found.'

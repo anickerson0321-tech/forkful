@@ -149,3 +149,66 @@ test('a complete description wins over linked recipe pages',async()=>{
     assert.deepEqual(calls,[watch]);
   } finally {globalThis.fetch=original}
 });
+
+test('recognizes emoji headings and instructions without a formal method heading', () => {
+  const parsed = parseYouTubeCaption('🥣 Ingredients:\n• 1 lb chicken\n• 1 cup broth\n• 2 tsp paprika\n🍳 Heat the oven to 400°F.\nBake for 25 minutes.\n#dinner', 'Chicken bake');
+  assert.equal(parsed.complete,true);
+  assert.equal(parsed.captionReview,true);
+  assert.deepEqual(parsed.ingredients,['1 lb chicken','1 cup broth','2 tsp paprika']);
+  assert.deepEqual(parsed.instructions,['Heat the oven to 400°F.','Bake for 25 minutes.']);
+  assert.equal(parseYouTubeCaption('1 lb chicken\n1 cup broth\nFollow for more!', 'Chicken bake').complete,false);
+});
+
+test('reads a headerless measured list followed by actual cooking actions for review', () => {
+  const r=parseYouTubeCaption('1 lb chicken\n1 cup broth\nMix together.\nBake for 25 minutes.', 'Chicken bake');
+  assert.equal(r.complete,true);
+  assert.equal(r.captionReview,true);
+  assert.deepEqual(r.ingredients,['1 lb chicken','1 cup broth']);
+  assert.deepEqual(r.instructions,['Mix together.','Bake for 25 minutes.']);
+});
+
+test('verified public page metadata supplies a caption; unrelated or truncated metadata cannot', () => {
+  const content = 'Ingredients:&#10;1 lb chicken&#10;1 cup broth&#10;Directions:&#10;Mix together.';
+  const page = (url,desc=content) => '<meta property="og:url" content="'+url+'"><meta property="og:title" content="Chicken bake"><meta name="description" content="'+desc+'">'+' '.repeat(250);
+  assert.equal(parseYouTubePage(page(watch),id).complete,true);
+  assert.equal(parseYouTubePage(page('https://www.youtube.com/watch?v=abcdefghijk'),id),null);
+  assert.equal(parseYouTubePage(page(watch,content+'...'),id).complete,false);
+});
+
+test('uses the canonical Shorts layout when the watch page is unreachable', async () => {
+  const original=globalThis.fetch, calls=[];
+  const shortsUrl='https://www.youtube.com/shorts/'+id;
+  globalThis.fetch=async raw=>{
+    const url=String(raw); calls.push(url);
+    if(url===shortsUrl) return new Response(panel);
+    throw new TypeError('blocked');
+  };
+  try {
+    const r=await importFromUrl(short);
+    assert.equal(r.title,title);
+    assert.equal(r.ingredients.length,5);
+    assert(calls.includes(shortsUrl));
+  } finally {globalThis.fetch=original;}
+});
+
+test('oEmbed title helps find a written alternative but never claims to analyze the video', async () => {
+  const original=globalThis.fetch;
+  globalThis.fetch=async raw=>{
+    if(String(raw).startsWith('https://www.youtube.com/oembed?')) return Response.json({provider_name:'YouTube',title:'Crispy Chicken Bake',author_name:'Creator'});
+    throw new TypeError('blocked');
+  };
+  try{
+    await assert.rejects(importFromUrl(short),err=>err instanceof ImportError &&
+      err.partial.title==='Crispy Chicken Bake' && err.partial.source.name==='Creator' && !err.partial.ingredients);
+  } finally {globalThis.fetch=original;}
+});
+
+test('creator recipe links accept known marketing tracking only, and strip it from requests', async () => {
+  const original=globalThis.fetch, calls=[];
+  globalThis.fetch=async raw=>{const url=String(raw); calls.push(url); return new Response(url===watch ? shortTeaser('Full recipe: '+creatorPage+'?utm_source=youtube&fbclid=example') : written());};
+  try{
+    const r=await importFromUrl(short,{useProxy:false});
+    assert.equal(r.source.url,creatorPage);
+    assert.deepEqual(calls,[watch,creatorPage]);
+  } finally {globalThis.fetch=original;}
+});
