@@ -1757,8 +1757,8 @@ function importSheet(mode = 'menu', prefill = {}) {
   const recipeFile = () => {
     s.set(`${backBtn}
       <h2 class="sheet-title">Import recipe file</h2>
-      <p class="muted">Choose a Forkful recipe JSON file. Review the recipe and its photo, then Save. This will not restore or replace your existing library.</p>
-      <label class="btn primary full">${icon('upload')} Choose recipe file<input type="file" accept="application/json,.json" id="recipeFile" hidden></label>
+      <p class="muted">Choose the downloaded Forkful recipe file from your Downloads. All file types are shown on Android; Forkful checks the contents before review. This will not restore or replace your existing library.</p>
+      <label class="btn primary full">${icon('upload')} Choose recipe file<input type="file" id="recipeFile" hidden></label>
       <div id="recipeFileStatus"></div>`);
     bindBack();
     const picker = s.el.querySelector('#recipeFile');
