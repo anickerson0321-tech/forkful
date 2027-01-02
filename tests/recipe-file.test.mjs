@@ -16,3 +16,14 @@ test('recipe package preserves literal yield, photo and source, but not imported
 test('reject backups, unsupported images, unsafe URLs, missing recipe fields and oversize',()=>{
  for (const s of [JSON.stringify({version:1,recipes:[]}),pack({image:'https://example.com/track'}),pack({image:'data:image/svg+xml;base64,PHN2Zz4='}),pack({source:{url:'javascript:alert(1)'}}),pack({ingredients:[]}),pack({servings:'12'}),pack({title:''}),pack({source:{url:'https://name:pass@example.com/'}}),'x'.repeat(MAX_RECIPE_FILE+1)]) assert.throws(()=>parseRecipeFile(s));
 });
+
+// Android providers may label downloaded JSON as an unknown generic file type.
+// Keep the chooser unrestricted; the strict content parser remains the gate.
+import { readFileSync } from 'node:fs';
+test('Android recipe picker does not restrict document MIME type', () => {
+  const app = readFileSync(new URL('../js/app.js', import.meta.url), 'utf8');
+  const picker = app.match(/<input type="file"[^>]*id="recipeFile"[^>]*>/)?.[0];
+  assert.ok(picker);
+  assert.doesNotMatch(picker, /\baccept\s*=/i);
+  assert.match(app, /parseRecipeFile\(await file\.text\(\)\)/);
+});
