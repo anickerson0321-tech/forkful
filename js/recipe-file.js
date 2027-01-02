@@ -43,3 +43,27 @@ export function parseRecipeFile(text) {
     textReview: true, fileReview: true,
   };
 }
+
+// Recipe links keep the package in the URL fragment, never a server request.
+// Bound the compressed input and streaming decompressed output before parsing.
+export const RECIPE_LINK_PREFIX = '#recipe-share=';
+export async function parseRecipeLink(encoded) {
+  if (typeof encoded !== 'string' || !encoded || encoded.length > 65000 || !/^[A-Za-z0-9_-]+$/.test(encoded)) throw invalid();
+  let compressed;
+  try { compressed = Uint8Array.from(atob(encoded.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)); }
+  catch { throw invalid(); }
+  if (typeof DecompressionStream !== 'function') throw new Error('Open this recipe link in a current version of Chrome.');
+  const reader = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+  let size = 0; const decoder = new TextDecoder('utf-8', { fatal: true }); let text = '';
+  try {
+    while (true) {
+      const { value, done } = await reader.read(); if (done) break;
+      size += value.byteLength;
+      if (size > MAX_RECIPE_FILE) { await reader.cancel(); throw invalid(); }
+      text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
+    return parseRecipeFile(text);
+  } catch { throw invalid(); }
+  finally { reader.releaseLock(); }
+}

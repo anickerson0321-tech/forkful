@@ -27,3 +27,17 @@ test('Android recipe picker does not restrict document MIME type', () => {
   assert.doesNotMatch(picker, /\baccept\s*=/i);
   assert.match(app, /parseRecipeFile\(await file\.text\(\)\)/);
 });
+
+import { gzipSync } from 'node:zlib';
+import { parseRecipeLink, RECIPE_LINK_PREFIX } from '../js/recipe-file.js';
+test('direct recipe link preserves embedded image, yield and safe draft; rejects bad or oversized payload', async () => {
+  const encode = s => gzipSync(s).toString('base64url');
+  const r = await parseRecipeLink(encode(pack()));
+  assert.equal(r.title,'Taquitos');assert.equal(r.yieldText,'12 taquitos');
+  assert.equal(r.image,'data:image/jpeg;base64,/9j/AA==');
+  assert.equal(r.fileReview,true);
+  assert.equal(RECIPE_LINK_PREFIX,'#recipe-share=');
+  await assert.rejects(parseRecipeLink('not a recipe'));
+  await assert.rejects(parseRecipeLink(encode('x'.repeat(MAX_RECIPE_FILE+1))));
+  await assert.rejects(parseRecipeLink(encode(JSON.stringify({version:1,recipes:[]}))));
+});

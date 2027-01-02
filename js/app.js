@@ -1,4 +1,4 @@
-import { parseRecipeFile, MAX_RECIPE_FILE } from './recipe-file.js';
+import { parseRecipeFile, parseRecipeLink, RECIPE_LINK_PREFIX, MAX_RECIPE_FILE } from './recipe-file.js';
 import { recipeTiming, timeline, dueEvent, calendar } from './schedule.js';
 import * as P from './parse.js';
 import * as S from './store.js';
@@ -372,6 +372,7 @@ function replaceRoute(hash) {
 
 window.addEventListener('hashchange', () => {
   const h = location.hash;
+  if (h.startsWith(RECIPE_LINK_PREFIX)) { handleRecipeLink(h); return; }
   if (navStack.length > 1 && navStack[navStack.length - 2] === h) navStack.pop();
   else navStack.push(h);
   render();
@@ -2800,11 +2801,26 @@ async function handleShareTarget() {
   else importSheet('text', { text: !id && params.get('text') ? [params.get('title'), params.get('text')].filter(Boolean).join('\n') : shared, partial: { source: { url: params.get('source') || params.get('url') || '' } } });
 }
 
+async function handleRecipeLink(hash) {
+  // Remove payload from visible URL immediately; no recipe saved until Save.
+  history.replaceState(null, '', location.pathname + '#/recipes');
+  if (navStack[navStack.length - 1] !== '#/recipes') navStack.push('#/recipes');
+  render();
+  try {
+    const data = await parseRecipeLink(hash.slice(RECIPE_LINK_PREFIX.length));
+    ui.draft = { ...S.emptyRecipe(), ...data };
+    ui.detailTab = 'ingredients';
+    go('#/edit/new');
+  } catch (err) { toast(err.message || 'Could not read that recipe link'); }
+}
+const openingRecipeLink = location.hash.startsWith(RECIPE_LINK_PREFIX) ? location.hash : '';
+if (openingRecipeLink) history.replaceState(null, '', location.pathname + '#/recipes');
 applyTheme();
 navStack.push(location.hash || '#/recipes');
 render();
-const openingImport = ['shared', 'shareError', 'url', 'title', 'text', 'video', 'recipeFile'].some((param) => new URLSearchParams(location.search).has(param));
-handleShareTarget();
+const openingImport = !!openingRecipeLink || ['shared', 'shareError', 'url', 'title', 'text', 'video', 'recipeFile'].some((param) => new URLSearchParams(location.search).has(param));
+if (openingRecipeLink) handleRecipeLink(openingRecipeLink);
+else handleShareTarget();
 checkSchedules();
 setInterval(checkSchedules, 5000);
 document.addEventListener('visibilitychange', checkSchedules);
