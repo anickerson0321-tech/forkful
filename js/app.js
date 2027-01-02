@@ -1,3 +1,4 @@
+import { parseRecipeFile, MAX_RECIPE_FILE } from './recipe-file.js';
 import { recipeTiming, timeline, dueEvent, calendar } from './schedule.js';
 import * as P from './parse.js';
 import * as S from './store.js';
@@ -1309,7 +1310,7 @@ function editForm(r, isNew) {
         <div class="topbar-title center"><h1 class="sm">${isNew ? (ui.draft ? 'Review recipe' : 'New recipe') : 'Edit recipe'}</h1></div>
         <button class="btn primary sm">Save</button>
       </header>
-      ${r.textReview && isNew ? `<div class="video-review"><strong>${r.transcriptDraft ? 'Spoken transcript draft' : 'Pasted recipe draft'}</strong><p>Review ingredients, quantities and instructions before saving. Missing amounts and cooking details are not guessed.</p>${r.servings ? '' : '<p>People served is unknown. Leave Servings blank to save one batch.</p>'}</div>` : ''}
+      ${r.textReview && isNew ? `<div class="video-review"><strong>${r.fileReview ? 'Recipe file · review before saving' : r.transcriptDraft ? 'Spoken transcript draft' : 'Pasted recipe draft'}</strong><p>Review ingredients, quantities and instructions before saving. Missing amounts and cooking details are not guessed.</p>${r.servings ? '' : '<p>People served is unknown. Leave Servings blank to save one batch.</p>'}</div>` : ''}
       ${r.captionReview && isNew ? `<div class="video-review"><strong>Written description draft</strong><p>Review the ingredients, quantities and instructions recovered from the creator’s description. The video itself was not analyzed. Fill any missing details before cooking.</p>${r.servings ? '' : '<p>Serving count unknown. Leave blank to save one batch.</p>'}</div>` : ''}
       ${r.linkedRecipe && isNew ? `<div class="video-review"><strong>Creator-linked written recipe</strong><p>This is from the creator’s recipe page, not video analysis. Review the recipe before saving.</p>${r.servings ? '' : '<p>Serving count unknown. Leave blank to save one batch.</p>'}</div>` : ''}
       ${r.fromVideo && isNew ? `<div class="video-review">
@@ -1396,6 +1397,7 @@ function importSheet(mode = 'menu', prefill = {}) {
         <button class="import-opt" data-mode="search"><span class="io-ic">${icon('search')}</span><span><strong>Search recipes</strong><small>Recipes from cooking websites, saved in one tap</small></span>${icon('fwd')}</button>
         <button class="import-opt" data-mode="scan"><span class="io-ic">${icon('camera')}</span><span><strong>Scan a screenshot or photo</strong><small>Best for Instagram & Facebook: screenshot the caption</small></span>${icon('fwd')}</button>
         <button class="import-opt" data-mode="text"><span class="io-ic">${icon('text')}</span><span><strong>Paste text</strong><small>A caption, a message from a friend, your notes</small></span>${icon('fwd')}</button>
+        <button class="import-opt" data-mode="file"><span class="io-ic">${icon('upload')}</span><span><strong>Import recipe file</strong><small>Add one recipe with its photo; keep all your saved recipes</small></span>${icon('fwd')}</button>
         <button class="import-opt" data-mode="manual"><span class="io-ic">${icon('edit')}</span><span><strong>Write from scratch</strong><small>Type in your own creation</small></span>${icon('fwd')}</button>
       </div>`);
     s.el.querySelectorAll('.import-opt').forEach((b) => { b.onclick = () => show(b.dataset.mode); });
@@ -1752,12 +1754,42 @@ function importSheet(mode = 'menu', prefill = {}) {
     if (sharedFile) handle(sharedFile);
   };
 
+  const recipeFile = () => {
+    s.set(`${backBtn}
+      <h2 class="sheet-title">Import recipe file</h2>
+      <p class="muted">Choose a Forkful recipe JSON file. Review the recipe and its photo, then Save. This will not restore or replace your existing library.</p>
+      <label class="btn primary full">${icon('upload')} Choose recipe file<input type="file" accept="application/json,.json" id="recipeFile" hidden></label>
+      <div id="recipeFileStatus"></div>`);
+    bindBack();
+    const picker = s.el.querySelector('#recipeFile');
+    picker.onchange = async () => {
+      const file = picker.files[0]; if (!file) return;
+      const status = s.el.querySelector('#recipeFileStatus');
+      try {
+        if (file.size > MAX_RECIPE_FILE) throw new Error('Recipe file is too large. Choose a file under 2 MB.');
+        const data = parseRecipeFile(await file.text());
+        if (data.image) {
+          const encoded = data.image.slice(data.image.indexOf(',') + 1);
+          const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+          data.image = await compressImage(new Blob([bytes], { type: 'image/jpeg' }));
+        }
+        if (life.signal.aborted || !picker.isConnected) return;
+        ui.draft = { ...S.emptyRecipe(), ...data };
+        ui.detailTab = 'ingredients';
+        s.close(); go('#/edit/new');
+      } catch (err) {
+        if (!life.signal.aborted && picker.isConnected) status.innerHTML = `<div class="error">${esc(err.message || 'Could not read the recipe file')}</div>`;
+      } finally { picker.value = ''; }
+    };
+  };
+
   const show = (m) => {
     if (m === 'video') video(prefill);
     else if (m === 'link') link(prefill.url || '', !!prefill.autostart);
     else if (m === 'search') search(prefill.query || '');
     else if (m === 'text') text(prefill.text || '', prefill.partial || {});
     else if (m === 'scan') scan(prefill.file || null);
+    else if (m === 'file') recipeFile();
     else if (m === 'manual') { s.close(); ui.draft = null; go('#/edit/new'); }
     else menu();
   };
@@ -2741,12 +2773,13 @@ async function handleShareTarget() {
   const params = new URLSearchParams(location.search);
   let shared = [params.get('title'), params.get('text'), params.get('url')].filter(Boolean).join('\n');
   const id = params.get('shared');
-  if (!id && !shared && !params.has('video') && !params.has('shareError')) return;
+  if (!id && !shared && !params.has('video') && !params.has('recipeFile') && !params.has('shareError')) return;
   history.replaceState(null, '', location.pathname + location.hash);
   if (params.has('shareError')) {
     toast(params.get('shareError') === 'size' ? 'Choose a clip under 300 MB.' : 'Couldn’t receive the share. Choose a file or paste a link in Forkful.');
     return;
   }
+  if (params.has('recipeFile')) { importSheet('file'); return; }
   if (params.has('video')) {
     importSheet('video', { settings: params.get('video') === 'setup', url: videoLink(shared) });
     return;
@@ -2770,7 +2803,7 @@ async function handleShareTarget() {
 applyTheme();
 navStack.push(location.hash || '#/recipes');
 render();
-const openingImport = ['shared', 'shareError', 'url', 'title', 'text', 'video'].some((param) => new URLSearchParams(location.search).has(param));
+const openingImport = ['shared', 'shareError', 'url', 'title', 'text', 'video', 'recipeFile'].some((param) => new URLSearchParams(location.search).has(param));
 handleShareTarget();
 checkSchedules();
 setInterval(checkSchedules, 5000);

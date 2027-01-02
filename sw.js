@@ -1,11 +1,11 @@
 // Offline support and Android share target.
 // App files load from the network when online (so updates show up right away)
 // and fall back to the saved copy when offline.
-const CACHE = 'forkful-v16';
+const CACHE = 'forkful-v17';
 const VIDEO_CACHE = 'forkful-video-assets-v1';
 const SHARE_CACHE = 'forkful-share';
 const SHELL = [
-  './', './index.html', './css/app.css', './js/app.js', './js/schedule.js', './js/parse.js', './js/store.js', './js/samples.js', './js/import.js', './js/kitchen.js', './js/inventory.js', './js/receipt.js', './js/receipt-ui.js', './js/discover.js',
+  './', './index.html', './css/app.css', './js/app.js', './js/recipe-file.js', './js/schedule.js', './js/parse.js', './js/store.js', './js/samples.js', './js/import.js', './js/kitchen.js', './js/inventory.js', './js/receipt.js', './js/receipt-ui.js', './js/discover.js',
   './js/video.js', './js/video-ui.js', './js/video-file.js', './js/video-key.js', './js/video-local.js', './js/video-local-evidence.js', './js/video-local-speech.js',
   './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-180.png',
 ];
